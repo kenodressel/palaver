@@ -162,6 +162,23 @@ private let ONE_VALERIE = DiarizerOutput(segments: VALERIE.map { ("S0", $0.0, $0
         #expect(speakers(processed).count == 4)
     }
 
+    @Test func speakersRecognizedAgainAreNotHeldToTheInviteAnyMore() async throws {
+        // One invited besides the user, but more joined (or a second call ran into the recording): everyone on the
+        // other side became one lane. Recognize Speakers Again diarizes without the calendar's count.
+        let t = Temp(); defer { t.remove() }
+        var h = Harness(t)
+        h.config.calendarEnabled = true
+        let invite = try event(["Valerie"])
+        let paths = try call(h, turns: [("SPEAKER_00", 2.5, 18)])
+        try PythonJSON.write(.array([]), to: paths.transcriptJson, indent: 2, ensureAscii: true)
+        try SpeakersRedo.prepare(paths)
+        let diarizer = StandIn(split: splitValerie([0.6, 0.6]), bounded: ONE_VALERIE)
+        let engine = InProcessEngine(version: "t", modelsDir: t.file("models"), diarizer: { diarizer })
+        #expect(try await Pipeline.process(paths.folder, h.setup(engine, calendar: { _, _ in [invite] }), notes: false) == 0)
+        #expect(diarizer.asked == [nil])
+        #expect(speakers(paths).count > 2)
+    }
+
     @Test func twoDifferentPeopleOnTheOtherSideStayTwoWithoutAHint() async throws {
         let t = Temp(); defer { t.remove() }
         var h = Harness(t)

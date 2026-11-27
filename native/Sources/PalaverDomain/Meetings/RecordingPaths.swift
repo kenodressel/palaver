@@ -42,6 +42,9 @@ public struct RecordingPaths: Hashable, Sendable {
     public var speakersUnknown: URL { file("speakers_unknown.json") }
     /// Names given while recording, with the voice they were given to.
     public var speakersLive: URL { file("speakers_live.json") }
+    /// The user asked to recognize the speakers again (Recognize Speakers Again): the system track is diarized
+    /// without the calendar's limit from then on; when, and where the files before it went.
+    public var speakersRedo: URL { file("speakers_redo.json") }
     /// The meeting's title and people as the call window showed them (#24), while no calendar event matched.
     public var callWindow: URL { file("call-window.json") }
     /// The title the user gave the meeting, over the event's and the notes' (titles.py).

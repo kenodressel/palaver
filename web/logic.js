@@ -46,6 +46,9 @@ export function meetingCommands(m) {
     joinPrevious: { label: "Join with Previous", shortcut: "⌘J", enabled: ready && !!nb.previous },
     joinNext: { label: "Join with Next", enabled: ready && !!nb.next },
     split: { label: "Split At…", enabled: ready && (m.transcript || []).length > 1 },
+    // The speakers came out wrong (everyone one lane, a wrong name): diarized anew, the user's own names kept.
+    speakersAgain: { label: "Recognize Speakers Again…", paletteLabel: "Recognize This Meeting's Speakers Again…",
+      enabled: ready && !!m.has_audio },
     reviewAgain: { label: "Review Again", enabled: !!m.reviewed && !busy },
     // One file to send to a colleague (#58); a finished meeting only.
     export: { label: "Export…", paletteLabel: "Export Meeting…", enabled: ready },

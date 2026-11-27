@@ -76,6 +76,23 @@ public enum AppAPI {
         return try recording.transcribe(folder: paths.folder)
     }
 
+    public static let NOT_FINISHED = "This meeting is still being recorded or transcribed: its speakers can be recognized again once it is done."
+
+    /// Recognize Speakers Again, for a finished meeting whose speakers came out wrong: the old lanes' files are moved
+    /// aside (the user's names kept with their voices), and the menu bar app transcribes it next — the words as they
+    /// were, the speakers anew without the calendar's limit, then the notes.
+    public static func recognizeSpeakersAgain(_ app: ServerApp, _ id: String) throws {
+        let paths = try MeetingsAPI.meetingPaths(outputDir: app.outputDir, id: id)
+        guard MeetingsAPI.state(paths) == "ready" else { throw Refused(NOT_FINISHED) }
+        guard let recording = app.recording else { throw Refused(NOT_TRANSCRIBED_HERE) }
+        do {
+            try SpeakersRedo.prepare(paths)
+        } catch let refusal as SpeakersRedo.Refusal {
+            throw Refused(refusal.description)
+        }
+        _ = try recording.transcribe(folder: paths.folder)
+    }
+
     // MARK: - updates and uninstalling (#60): the menu bar app does both
 
     /// What the menu bar app's updater knows (update.json), for Settings, with whether it checks by itself.
@@ -191,6 +208,11 @@ extension Router {
         r.post("/api/meetings/([^/]+)/transcribe") { _, m in
             let id = m.group(1)!
             try AppAPI.transcribeAgain(app, id)
+            return .json(try MeetingsAPI.getMeeting(app: app, id: id))
+        }
+        r.post("/api/meetings/([^/]+)/speakers/again") { _, m in
+            let id = m.group(1)!
+            try AppAPI.recognizeSpeakersAgain(app, id)
             return .json(try MeetingsAPI.getMeeting(app: app, id: id))
         }
         r.post("/api/recording/(start|end)") { req, m in

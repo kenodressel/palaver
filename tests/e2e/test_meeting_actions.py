@@ -24,9 +24,10 @@ def test_the_menu_has_the_meetings_actions_in_order(page, shared_server):
     open_meeting(page, shared_server, A)
     more(page).click()
     menu = page.locator(".menu")
-    expect(menu.get_by_role("menuitem")).to_have_count(14)
+    expect(menu.get_by_role("menuitem")).to_have_count(15)
     labels = menu.locator(".menu-label").all_text_contents()
-    assert labels == ["Rename…", "Change Event…", "Join with Previous", "Join with Next", "Split At…", "Review Again",
+    assert labels == ["Rename…", "Change Event…", "Join with Previous", "Join with Next", "Split At…",
+                      "Recognize Speakers Again…", "Review Again",
                       "Export…", "Save as Markdown", "Keep on This Mac", "Speakers Can't Be Separated", "Add to Series…",
                       "Report a Problem with This Meeting…", "Delete Audio…", "Move to Trash"]
     expect(menu_item(page, "Join with Previous")).to_be_disabled()  # no recording right before it
@@ -298,6 +299,21 @@ def test_a_meeting_whose_transcription_failed_can_be_transcribed_again(page, app
     expect(page.locator("#main .notes-empty")).to_contain_text("The recording is being transcribed")
     expect(list_item(page, A)).to_contain_text("Transcribing")
     assert app_server.recording.transcribing == [paths.folder]
+
+
+def test_a_finished_meetings_speakers_can_be_recognized_again(page, app_server):
+    # Everyone on the other side came out as one wrongly named lane: the user asks for the speakers again.
+    goto(page, app_server, f"#/{A}")
+    more(page).click()
+    menu_item(page, "Recognize Speakers Again…").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("The names you gave stay with their voices")
+    dialog.get_by_role("button", name="Recognize Again").click()
+    expect_toast(page, "Recognizing the speakers of “Team standup” again. Notes follow once it is done.")
+    expect(list_item(page, A)).to_contain_text("Transcribing")
+    folder = app_server.root / A
+    assert app_server.recording.transcribing == [folder]
+    assert (folder / "speakers_redo.json").exists() and not (folder / "transcript.json").exists()
 
 
 def test_a_meeting_waiting_for_its_models_says_so_and_links_to_settings(page, app_server):

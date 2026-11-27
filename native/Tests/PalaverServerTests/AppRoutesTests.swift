@@ -206,6 +206,21 @@ private final class Flag: @unchecked Sendable {
         #expect(again.status == 400 && again.error?.contains("transcribed already, or being transcribed") == true)
     }
 
+    /// Recognize Speakers Again: a finished meeting goes back to being transcribed (the speakers anew), once.
+    @Test func aFinishedMeetingsSpeakersCanBeRecognizedAgain() throws {
+        let rec = FakeRecording()
+        var folder: URL?
+        let s = try TestServer(recording: rec, meetings: { folder = try meeting($0).folder })
+        defer { s.stop() }
+        let first = s.post("/api/meetings/\(MEETING)/speakers/again")
+        #expect(first.status == 200 && first.json?["status"] == .string("processing"))
+        #expect(rec.queued.map(\.path) == [folder!.path])
+        #expect(SpeakersRedo.asked(RecordingPaths(folder!)))
+        let again = s.post("/api/meetings/\(MEETING)/speakers/again")  // on its way already
+        #expect(again.status == 400 && again.error == AppAPI.NOT_FINISHED)
+        #expect(rec.queued.count == 1)
+    }
+
     /// The page and the Refused halves (the marker and `missing_models` are ProcessStateTests'); asking starts the
     /// missing download (test_setup_api.py), once.
     @Test func test_a_meeting_waiting_for_its_models_says_which() throws {

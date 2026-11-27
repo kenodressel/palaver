@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { meetingCommands, nextAfter } from "../../web/logic.js";
 
 const NAMES = ["trash", "joinPrevious", "joinNext", "changeEvent", "split", "reviewAgain", "writeNotes", "play",
-  "localOnly", "shared", "forgetSeries", "forgetLinkedSeries", "addToSeries", "leaveSeries", "rename", "export", "markdown", "notionOpen", "notionUpload", "report", "transcribe", "deleteAudio"];
+  "localOnly", "shared", "forgetSeries", "forgetLinkedSeries", "addToSeries", "leaveSeries", "rename", "export", "markdown", "notionOpen", "notionUpload", "report", "transcribe", "speakersAgain", "deleteAudio"];
 
 function ready(extra = {}) {
   return {
@@ -157,4 +157,11 @@ test("Transcribe Again: only for a meeting not transcribed, which can then go to
   assert.match(untranscribedText(failed), /not transcribed \(no GPU\)\. The audio is kept/);
   // The log's failure line says why already: not twice.
   assert.doesNotMatch(untranscribedText({ ...failed, failure: { step: "process", error: "no GPU" } }), /no GPU/);
+});
+
+test("Recognize Speakers Again: a finished meeting whose audio is still there", () => {
+  assert.equal(meetingCommands(ready()).speakersAgain.enabled, true);
+  assert.equal(meetingCommands(ready({ has_audio: false })).speakersAgain.enabled, false);  // nothing to listen to
+  assert.equal(meetingCommands(ready({ status: "processing" })).speakersAgain.enabled, false);
+  assert.equal(meetingCommands(ready({ status: "recording" })).speakersAgain.enabled, false);
 });

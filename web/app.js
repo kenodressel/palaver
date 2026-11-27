@@ -993,6 +993,7 @@ const ICONS = {
   joinNext: "M16 7l5 5-5 5M21 12H9M3 5v14",
   split: "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12",
   reviewAgain: "M4 12l5 5L20 6",
+  speakersAgain: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-3 3-5 6-5 1.4 0 2.7.4 3.7 1.1M14 14a5 5 0 0 1 8 2M22 12v4h-4",
   transcribe: "M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4",
   localOnly: "M6 11h12v10H6zM9 11V7a3 3 0 0 1 6 0v4",
   forgetSeries: "M4 4l16 16M7 5h12a2 2 0 0 1 2 2v10M3 9v10a2 2 0 0 0 2 2h12M3 9h6",
@@ -1030,6 +1031,7 @@ const ACTIONS = tracked("meeting", {
     startSplit();
   },
   reviewAgain: (m) => reviewAgain(m),
+  speakersAgain: (m, from) => recognizeSpeakersAgain(m, from),
   transcribe: (m, from) => transcribeAgain(m, from),
   localOnly: (m, from) => toggleLocalOnly(m, from),
   shared: (m, from) => markShared(m, !m.shared?.meeting, from),
@@ -1053,7 +1055,8 @@ const ACTIONS = tracked("meeting", {
 });
 
 // The ⋯ menu, in the spec's order: Move to Trash last, red, after a separator.
-const MENU_ORDER = ["transcribe", "rename", "changeEvent", "joinPrevious", "joinNext", "split", "reviewAgain", "export", "markdown",
+const MENU_ORDER = ["transcribe", "rename", "changeEvent", "joinPrevious", "joinNext", "split", "speakersAgain", "reviewAgain",
+  "export", "markdown",
   "notionOpen", "notionUpload", "localOnly",
   "shared", "addToSeries", "leaveSeries", "forgetSeries", "forgetLinkedSeries", "report", null, "deleteAudio", "trash"];
 function itemsFor(m, from) {
@@ -5377,6 +5380,31 @@ async function toggleLocalOnly(m, from) {
   }
   toast(on ? "Kept on this Mac: it is transcribed here, no cloud model gets it, and Claude can't read it through MCP."
     : "Cloud models chosen in Settings, and Claude through MCP, may get this meeting again.", { short: true });
+}
+
+// Recognize Speakers Again: the speakers are worked out afresh (the words stay), then the notes; the names the user
+// gave stay with their voices. What was there before is kept in the meeting's folder.
+async function recognizeSpeakersAgain(m, from) {
+  const answer = await dialog({
+    title: "Recognize the speakers again?",
+    body: [h("p", { class: "meta" }, `Palaver listens to “${titleOf(m)}” again and tells the voices apart without `,
+      "the calendar's count of invitees. The names you gave stay with their voices; names Palaver guessed are guessed ",
+      "again, and the notes are written anew. The transcript's words stay as they are.")],
+    buttons: [{ label: "Cancel" }, { label: "Recognize Again", value: "again" }],
+  }).result;
+  if (answer !== "again") return;
+  try {
+    const updated = await working(from, api(`/api/meetings/${encodeURIComponent(m.id)}/speakers/again`, {}));
+    if (state.meeting?.id === m.id) {
+      state.meeting = updated;
+      renderMeeting();
+    }
+  } catch (err) {
+    errorToast(`Speakers not recognized again: ${err.message}`);
+    return;
+  }
+  toast(`Recognizing the speakers of “${titleOf(m)}” again. Notes follow once it is done.`, { short: true });
+  loadList();
 }
 
 // Transcribe Again: the menu bar app transcribes the meeting next; the page shows it transcribing.

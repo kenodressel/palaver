@@ -48,6 +48,7 @@ public enum WindowMenus {
         Command("Join with Previous", "joinPrevious", "j"),
         Command("Join with Next", "joinNext", ""),
         Command("Split At…", "split", ""),
+        Command("Recognize Speakers Again…", "speakersAgain", ""),
         Command("Review Again", "reviewAgain", ""),
         Command("Report a Problem with This Meeting…", "report", ""),
         nil,

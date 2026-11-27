@@ -399,7 +399,9 @@ public enum Pipeline {
         let untouched = ![paths.transcriptJson, paths.speakers, paths.speakersMerged, paths.speakersIgnored, paths.speakersUnknown]
             .contains(where: exists)
         var hint: Int?
-        if !systemEmpty && (!diarized || untouched) {
+        // Recognize Speakers Again: the user found the calendar's limit wrong for this meeting (more people joined,
+        // two calls ran into one recording): as many voices as the diarizer hears, from then on.
+        if !systemEmpty && (!diarized || untouched) && !SpeakersRedo.asked(paths) {
             hint = CalendarEvents.remoteVoices(attachCalendar(paths, setup, log: log), userName: setup.userName)
         }
         var labels = 0

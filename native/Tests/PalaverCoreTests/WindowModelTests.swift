@@ -92,11 +92,11 @@ private let BASE = "http://127.0.0.1:8765/"
         let m = WindowMenus.meeting
         #expect(titles(m) == [
             "Start Recording", "Stop Recording", nil, "Play/Pause", "Write Notes", "Transcribe Again", "Rename…",
-            "Change Event…", "Join with Previous", "Join with Next", "Split At…", "Review Again",
+            "Change Event…", "Join with Previous", "Join with Next", "Split At…", "Recognize Speakers Again…", "Review Again",
             "Report a Problem with This Meeting…", nil, "Export…", "Import…", nil, "Delete Audio…", "Move to Trash"])
         #expect(m.compactMap { $0?.name } == [
             "startRecording", "stopRecording", "play", "writeNotes", "transcribe", "rename", "changeEvent", "joinPrevious",
-            "joinNext", "split", "reviewAgain", "report", "export", "importMeeting", "deleteAudio", "trash"])
+            "joinNext", "split", "speakersAgain", "reviewAgain", "report", "export", "importMeeting", "deleteAudio", "trash"])
         let keys = Dictionary(uniqueKeysWithValues: m.compactMap { $0 }.filter { !$0.key.isEmpty }.map { ($0.title, $0.key) })
         #expect(keys == ["Start Recording": "R", "Write Notes": "N", "Join with Previous": "j", "Move to Trash": "\u{8}"])
     }
