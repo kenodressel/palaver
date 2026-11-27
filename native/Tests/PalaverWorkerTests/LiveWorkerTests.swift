@@ -92,6 +92,26 @@ private final class GoneMidStep: LiveProcessing {
     func abort() {}
 }
 
+/// A real processor whose next `failures` steps fail as CoreML does when the GPU times out.
+private final class FailingSteps: LiveProcessing {
+    let inner: LiveProcessor
+    var failures: Int
+    private(set) var failed = 0
+    init(_ inner: LiveProcessor, failures: Int) { self.inner = inner; self.failures = failures }
+    func step() async throws -> Bool {
+        if failures > 0 {
+            failures -= 1
+            failed += 1
+            throw WorkerError("E5RT: Submit Async failed: Caused GPU Timeout Error (kIOGPUCommandBufferCallbackErrorTimeout)")
+        }
+        return try await inner.step()
+    }
+    func snapshot() throws -> Bool { try inner.snapshot() }
+    func finalUntil() -> Int { inner.finalUntil() }
+    func finish() async throws { try await inner.finish() }
+    func abort() { inner.abort() }
+}
+
 private func noSleep(_ s: Double) async throws {}
 
 @Suite struct LiveWorkerTests {
@@ -181,6 +201,41 @@ private func noSleep(_ s: Double) async throws {}
         var clock = 0.0
         #expect(try await !Live.run(proc, paths: paths, clock: { clock }, sleep: { clock += $0 }))
         #expect(!exists(paths.micWav) && !exists(partURL(paths.micWav)))
+    }
+
+    @Test func aModelThatFailsNowAndThenDoesNotEndTheLiveTranscript() async throws {
+        // CoreML's GPU timeout came 1–55 min into a quarter of the meetings and ended the live worker for good: the
+        // live text stood still for the rest of the call. Now the models are let go and the step is tried again.
+        let t = Temp(); defer { t.remove() }
+        let paths = RecordingPaths(t.url)
+        let transcriber = FakeTranscriber()
+        let proc = FailingSteps(try LiveProcessor(paths: paths, transcriber: transcriber, diarizer: FakeDiarizer(),
+                                                  userName: "Timo", aec: { IdentityAec() }), failures: 2)
+        appendPart(partURL(paths.micRawWav), speech(20))
+        appendPart(partURL(paths.systemWav), speech(20))
+        var recovered = 0
+        // The call ends once the steps work again and have caught up (the worker waits for more audio).
+        let hangUp: (Double) async throws -> Void = { _ in
+            guard proc.failures == 0, !exists(paths.meta) else { return }
+            finalizePart(paths.micRawWav)
+            finalizePart(paths.systemWav)
+            t.write("meta.json", "{}")
+        }
+        #expect(try await Live.run(proc, paths: paths, sleep: hangUp, recover: { recovered += 1 }))
+        #expect(proc.failed == 2 && recovered == 2)
+        #expect(!transcriber.blocks.isEmpty)
+        #expect(readJSON(paths.micSegments)?.arrayValue?.isEmpty == false)  // finished as if nothing happened
+    }
+
+    @Test func aModelThatKeepsFailingStillEndsTheLiveWorker() async throws {
+        // Broken for good: after a few tries `process` does it all, as before.
+        let t = Temp(); defer { t.remove() }
+        let paths = RecordingPaths(t.url)
+        let proc = FailingSteps(try LiveProcessor(paths: paths, transcriber: FakeTranscriber(), diarizer: FakeDiarizer(),
+                                                  userName: "Timo", aec: { IdentityAec() }), failures: 1000)
+        appendPart(partURL(paths.micRawWav), speech(20))
+        await #expect(throws: (any Error).self) { try await Live.run(proc, paths: paths, sleep: noSleep, recover: {}) }
+        #expect(proc.failed == Live.MAX_FAILED_STEPS)
     }
 
     @Test func test_live_stops_quietly_when_the_recording_is_dropped() async throws {

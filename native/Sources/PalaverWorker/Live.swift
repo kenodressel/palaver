@@ -96,23 +96,40 @@ public enum Live {
 
     public static func sleep(_ seconds: Double) async throws { try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1e9)) }
 
+    /// A step that fails this many times in a row ends the worker (`process` does it all then). Fewer are tried
+    /// again: CoreML's GPU times out now and then (kIOGPUCommandBufferCallbackErrorTimeout), and one such call
+    /// used to end the live transcript for the rest of the call.
+    public static let MAX_FAILED_STEPS = 5
+
     /// `run_live`: steps until the recording stops, then finishes. Returns false (and leaves everything to
-    /// `process`) when the recorder stopped without finishing the recording, or the folder went away.
+    /// `process`) when the recorder stopped without finishing the recording, or the folder went away. A step that
+    /// fails is tried again after `recover` (the models let go, loaded afresh by the next call), a little later each
+    /// time; a step only moves on once its work is written, so nothing is done twice or skipped.
     public static func run(_ processor: LiveProcessing, paths: RecordingPaths, poll: Double = POLL_SECONDS,
                            stall: Double = STALL_SECONDS, clock: () -> Double = monotonic,
-                           sleep: (Double) async throws -> Void = sleep, log: SessionLog? = nil) async throws -> Bool {
+                           sleep: (Double) async throws -> Void = sleep, log: SessionLog? = nil,
+                           recover: () async -> Void = {}) async throws -> Bool {
         var lastSize = -1
         var lastGrowth = clock()
+        var failedInARow = 0
         while !recordingFinished(paths) {
             let progressed: Bool
             do {
                 progressed = try await processor.step()
+                failedInARow = 0
             } catch {
                 if !exists(paths.folder) {  // dropped as too short, or moved away: nothing left to do
                     log?.message("the recording's folder is gone; the live worker stops", logger: "palaver.live")
                     return false
                 }
-                throw error
+                failedInARow += 1
+                if failedInARow >= MAX_FAILED_STEPS { throw error }
+                log?.message("live step failed (\(failedInARow) in a row), trying again: \(error)", level: "WARNING",
+                             logger: "palaver.live")
+                await recover()
+                try await sleep(poll * Double(failedInARow))
+                lastGrowth = clock()  // the time spent failing is no stalled recorder
+                continue
             }
             if progressed { continue }
             do {
@@ -510,7 +527,7 @@ extension WorkerMain {
         defer { terminated.cancel() }
         let finished: Bool
         do {
-            finished = try await Live.run(processor, paths: paths, log: log)
+            finished = try await Live.run(processor, paths: paths, log: log, recover: { await engine.release() })
         } catch {
             processor.abort()
             log.message("command failed: \(error)", level: "ERROR", logger: "palaver")
