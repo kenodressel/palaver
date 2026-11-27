@@ -286,7 +286,8 @@ final class HeldRig {
     init(_ dir: URL, slack: [(Double, Double)] = [], teams: [(Double, Double)] = [], slackSpeaker: [(Double, Double)] = [],
          heard: [(Double, Double)] = [], talking: Bool = false, sessions: Sessions = Sessions(), start: Double = 0,
          grace: Double = 10, audio: @escaping @Sendable (Double) -> [AudioProcess] = { _ in [] },
-         huddleLeft: (@Sendable (Double) -> Bool)? = nil, teamsLeft: (@Sendable (Double) -> Bool)? = nil) throws {
+         huddleLeft: (@Sendable (Double) -> Bool)? = nil, teamsLeft: (@Sendable (Double) -> Bool)? = nil,
+         teamsTitle: (@Sendable (Double) -> String?)? = nil) throws {
         let (detector, dclock) = apps(slack: slack, teams: teams, slackSpeaker: slackSpeaker, audio: audio)
         dclock.now = start
         self.detector = detector
@@ -309,6 +310,7 @@ final class HeldRig {
             if huddleLeft != nil || teamsLeft != nil {
                 deps.callLeft = { app in ((app == .slack ? huddleLeft : teamsLeft)?(dclock.now)) ?? false }
             }
+            if let teamsTitle { deps.callTitle = { app in app == .teams ? teamsTitle(dclock.now) : nil } }
         }
         hh = h
         // The detector's clock follows the daemon's.

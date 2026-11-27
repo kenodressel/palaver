@@ -352,6 +352,11 @@ public enum DaemonFactory {
             clock: { ProcessInfo.processInfo.systemUptime })
         deps.ignore = { detector.ignore(named: $0) }
         deps.callLeft = { $0 == .slack ? huddle.left : teamsCall.left }
+        let teamsWindow = AXTeamsCallWindow()
+        deps.callTitle = { app in  // read only while a window that came back is looked at (a few ticks)
+            guard app == .teams, case .info(let info) = teamsWindow.read() else { return nil }
+            return info.title
+        }
         deps.ignored = { detector.ignored.map(\.rawValue) }
         deps.launchNotes = { try launcher.launch("notes", $0, qos: .utility) }
         deps.notesWanted = { let v = notion.value; return !v.autoSync && v.notes }

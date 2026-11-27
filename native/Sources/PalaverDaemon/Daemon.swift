@@ -61,6 +61,9 @@ public struct DaemonDeps {
     public var newSession: (String) -> RecordingSessionLike
     /// The recorded call's app says the user left it (Slack's huddle UI, #25): stopped without the grace.
     public var callLeft: (CallApp) -> Bool = { _ in false }
+    /// The title of the call app's call window now (Teams'), nil when none is read: a window that went and came back
+    /// with another meeting's title is a new call, recorded apart.
+    public var callTitle: (CallApp) -> String? = { _ in nil }
     public var launchProcessing: (URL) throws -> WorkerProcess
     public var launchNotes: ((URL) throws -> WorkerProcess)?
     /// Whether a processed recording's notes are written apart (`launchNotes`), asked as its processing
@@ -195,6 +198,10 @@ public final class Daemon {
     private var question: StopQuestion?
     private var silent: SilentCall?
     private var stoppedAt: Double?
+    /// The recorded call's window went while its audio played on (hung up, and straight into the next call?).
+    private var windowWentWhileActive = false
+    /// Until when the window that came back is looked at for its title.
+    private var titleCheckUntil: Double?
     private var notifiedProblems: Set<Int> = []
     private var notifiedAt: Double?
     private let pidsLock = NSLock()
@@ -249,7 +256,8 @@ public final class Daemon {
             watchManual()
         } else if auto {
             let active = detectSafely()
-            let left = session != nil && !active && CallApp(rawValue: callApp).map(deps.callLeft) == true
+            let windowLeft = session != nil && CallApp(rawValue: callApp).map(deps.callLeft) == true
+            let left = windowLeft && !active
             for action in trigger.update(now: now(), active: active, app: lastCall, ended: left) {
                 if action == .start {
                     callApp = trigger.app?.rawValue ?? callApp
@@ -258,6 +266,7 @@ public final class Daemon {
                     stop(trigger.stoppedBecause?.rawValue)
                 }
             }
+            watchNextCall(active: active, windowLeft: windowLeft)
         }
         watchSilentCall()
         watchAudio()
@@ -266,6 +275,45 @@ public final class Daemon {
         writeState()
         levels?.update(recording: session != nil ? folder : nil)
     }
+
+    /// Hung up and straight into the next call: the call app keeps its call audio, so the trigger's grace never runs
+    /// out and both would be one recording. The call window going and coming back with another meeting's title is
+    /// the next call: the recording stops there and a new one starts. The same title, or none read, records on (a
+    /// window rebuilt, screen sharing's bar).
+    private func watchNextCall(active: Bool, windowLeft: Bool) {
+        guard session != nil, !manual, active, let app = CallApp(rawValue: callApp), let folder else {
+            windowWentWhileActive = false; titleCheckUntil = nil
+            return
+        }
+        if windowLeft {
+            windowWentWhileActive = true
+            titleCheckUntil = nil
+            return
+        }
+        if windowWentWhileActive {
+            windowWentWhileActive = false
+            titleCheckUntil = now() + DaemonTiming.nextCallTitleSeconds
+        }
+        guard let until = titleCheckUntil else { return }
+        if now() > until { titleCheckUntil = nil; return }
+        guard let title = deps.callTitle(app) else { return }  // not read yet: looked at again next tick
+        titleCheckUntil = nil
+        guard let recorded = recordedTitle(url(folder)), !Py.same(Self.titleKey(recorded), Self.titleKey(title)) else { return }
+        info("\(name(folder)): the call window came back with another meeting; recording the next call apart")
+        stop("call_ended")
+        start()
+    }
+
+    /// The title the recorded call had: its call window's as read (call-window.json), else its calendar event's.
+    private func recordedTitle(_ folder: URL) -> String? {
+        let paths = RecordingPaths(folder)
+        for file in [paths.callWindow, paths.calendar] {
+            if case .string(let t)? = PythonJSON.read(file)?["title"], !Py.strip(t).isEmpty { return t }
+        }
+        return nil
+    }
+
+    static func titleKey(_ title: String) -> String { Py.strip(title).lowercased() }
 
     /// A call recorded automatically that nothing is heard of on this Mac (#7): asked about, then
     /// stopped; no new recording until the app lets go of the microphone.

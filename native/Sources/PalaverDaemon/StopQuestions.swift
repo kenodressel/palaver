@@ -8,6 +8,8 @@ public enum DaemonTiming {
     public static let startAfter = 4.0
     public static let minProcessSeconds = 60.0
     public static let liveFinishTimeout = 15 * 60.0
+    /// A call window back after it went (the call's audio playing on): its title is looked for this long.
+    public static let nextCallTitleSeconds = 30.0
     public static let indexCheckSeconds = 5 * 60.0
     public static let indexRetrySeconds = 60 * 60.0
     public static let indexMemoryGB = 1.0

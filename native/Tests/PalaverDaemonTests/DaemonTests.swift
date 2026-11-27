@@ -165,6 +165,33 @@ extension DaemonTicks {
             #expect(r.h.sessions.count == 1 && !r.h.sessions[0].stopped)
         }
 
+        @Test func aTeamsCallRightAfterAnotherIsRecordedApart() async throws {
+            // A tester's afternoon: hung up at 300 and joined the next meeting two seconds later. Teams kept
+            // the call's audio throughout, so the grace never ran out: one recording of two meetings. The call window
+            // went and came back with another meeting's title: that is a new call.
+            let title: @Sendable (Double) -> String? = { $0 < 300 ? "Weekly with Northwind" : $0 < 303 ? nil : "Contoso planning" }
+            let r = try HeldRig(tempDir(), teams: [(10, 600)], heard: [(10, 600)], grace: Self.grace,
+                                teamsLeft: { $0 >= 300 && $0 < 303 }, teamsTitle: title)
+            await r.h.run { $0 > 60 }
+            writeJSON(r.h.sessions[0].folder.appendingPathComponent("call-window.json"), ["app": "teams", "title": "Weekly with Northwind"])
+            await r.h.run { $0 > 320 }
+            #expect(r.h.sessions.count == 2)
+            #expect(r.h.sessions[0].stopped && r.h.sessions[0].stopReason == "call_ended")
+            #expect(r.h.sessions.count == 2 && r.h.sessions[1].started && !r.h.sessions[1].stopped)
+        }
+
+        @Test func theSameCallsWindowComingBackSplitsNothing() async throws {
+            // The window rebuilt (a moment's absence), or one with no title read: the same recording goes on.
+            for title in ["Weekly with Northwind", nil] as [String?] {
+                let r = try HeldRig(tempDir(), teams: [(10, 600)], heard: [(10, 600)], grace: Self.grace,
+                                    teamsLeft: { $0 >= 300 && $0 < 303 }, teamsTitle: { _ in title })
+                await r.h.run { $0 > 60 }
+                writeJSON(r.h.sessions[0].folder.appendingPathComponent("call-window.json"), ["app": "teams", "title": "Weekly with Northwind"])
+                await r.h.run { $0 > 400 }
+                #expect(r.h.sessions.count == 1 && !r.h.sessions[0].stopped)
+            }
+        }
+
         @Test func aMutedHuddleWhoseControlsAreThereRecordsOn() async throws {
             let r = try HeldRig(tempDir(), slack: [(10, 100), (200, 600)], slackSpeaker: [(100, 200)], heard: [(10, 600)],
                                 grace: Self.grace, huddleLeft: { _ in false })
