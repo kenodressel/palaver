@@ -105,6 +105,22 @@ private final class Fixture {
 @Suite struct LivePageTests {
     // MARK: - the page
 
+    /// The call has ended (no .part grows any more), but the live worker still catches up and writes the rest: the
+    /// page still shows the live text, but says it finishes, so it is neither "live" nor stoppable any more.
+    @Test func test_a_stopped_recording_whose_live_worker_still_catches_up_says_it_finishes() throws {
+        let f = try Fixture()
+        let paths = try recording(f.out)
+        #expect(try f.page()["finishing"] == .bool(false))  // still recording
+        try FileManager.default.removeItem(at: URL(fileURLWithPath: paths.systemWav.path + ".part"))
+        try Data(count: 100).write(to: paths.systemWav)  // the recorder is done
+        try Data(count: 100).write(to: paths.micWav)
+        let live = try fakeLiveWorker(paths.folder)
+        defer { live.terminate(); live.waitUntilExit() }
+        let m = try f.page()
+        #expect(m["status"] == .string("recording") && m["finishing"] == .bool(true))
+        #expect(m["live"] != nil && m["live"] != .null)  // the live text stays until the transcript is there
+    }
+
     @Test func test_a_meeting_being_recorded_shows_what_is_there_so_far() throws {
         let f = try Fixture()
         let paths = try recording(f.out)

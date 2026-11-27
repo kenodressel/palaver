@@ -383,7 +383,8 @@ const needsOf = (id) => needsSummary(state.needs?.meetings.find((x) => x.id === 
 // projects, summary, what is left to do; a dot when something needs the user.
 function meetingItem(m, current, { withDay = false } = {}) {
   const date = m.start ? new Date(m.start) : null;
-  const stateText = state.writing.has(m.id) ? "Writing notes…" : STATE_TEXT[m.status];
+  // Hung up, while the live worker still catches up: no longer "Recording" (it would look like the call goes on).
+  const stateText = state.writing.has(m.id) ? "Writing notes…" : m.finishing ? "Finishing…" : STATE_TEXT[m.status];
   const who = personLine(m);
   const needs = needsOf(m.id);
   return h("button", { class: "item", "data-id": m.id, "aria-current": String(m.id === current),
@@ -399,7 +400,8 @@ function meetingItem(m, current, { withDay = false } = {}) {
       m.imported ? h("span", { class: "item-state", title: `Imported from ${m.imported.from}` },
         `from ${m.imported.from}`) : null,
       m.source ? h("span", { class: "item-state imported-mark", title: sourceTitle(m.source) }, "Imported") : null,
-      stateText ? h("span", { class: m.status === "recording" ? "item-state recording" : "item-state" }, stateText) : null),
+      stateText ? h("span", { class: m.status === "recording" && !m.finishing ? "item-state recording" : "item-state" },
+        stateText) : null),
     m.projects.length ? h("span", { class: "item-projects" }, m.projects.map((p) => p.name).join(" · ")) : null,
     m.summary ? h("span", { class: "item-summary" }, m.summary) : null,
     todoLine(m),
@@ -1260,11 +1262,15 @@ function recordCard(where) {
   if (where === "today" && rec && state.todayLive) return h("section", { class: cls, hidden: true });  // Live now has it
   if (rec) {
     const start = rec.start ? new Date(rec.start) : null;
+    const text = [
+      h("span", { class: "pill live-badge" }, "Recording"),
+      h("span", { class: "meta" }, start ? `since ${timeFmt.format(start)}` : ""),
+      where === "today" ? mutedPill(mutedIn(rec, state.recording)) : null];
+    // Atop the list the card itself is the way to the call: a click opens its live transcript (Today has its Open).
     return h("section", { class: `${cls} recording`, "aria-label": "Recording" },
-      h("div", { class: "record-text" },
-        h("span", { class: "pill live-badge" }, "Recording"),
-        h("span", { class: "meta" }, start ? `since ${timeFmt.format(start)}` : ""),
-        where === "today" ? mutedPill(mutedIn(rec, state.recording)) : null),
+      where === "today" ? h("div", { class: "record-text" }, ...text)
+        : h("button", { type: "button", class: "record-text record-open", "aria-label": "Open the recording",
+          title: "Open the live transcript", onclick: () => openMeeting(rec.id, undefined, { tab: "transcript" }) }, ...text),
       h("div", { class: "record-actions" },
         where === "today" ? h("button", { type: "button", class: "tbtn", onclick: () => openMeeting(rec.id) }, "Open") : null,
         h("button", { type: "button", class: "tbtn", onclick: (e) => stopRecording(rec.id, e.currentTarget) },
@@ -7715,7 +7721,7 @@ function liveNowCard(first = false) {
   const lines = m.transcript.slice(-4);
   return h("section", { class: `live-now${appears ? " new" : ""}`, "aria-label": "Live now" },
     h("div", { class: "live-now-head" },
-      h("span", { class: "pill live-badge" }, "Live now"),
+      m.finishing ? h("span", { class: "pill" }, "Finishing") : h("span", { class: "pill live-badge" }, "Live now"),
       h("span", { class: "meta" }, [start ? `since ${timeFmt.format(start)}` : null,
         m.live?.until ? `transcribed up to ${clock(m.live.until)}` : null].filter(Boolean).join(" · ")),
       h("div", { class: "live-now-actions" },

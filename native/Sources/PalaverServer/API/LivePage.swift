@@ -90,6 +90,8 @@ public enum LivePage {
             ("start", start),
             ("duration", .null),
             ("status", .string("recording")),
+            // The call ended, the live worker still catches up: no longer live, nothing to stop (as in the list).
+            ("finishing", .bool(MeetingsAPI.finishing(paths, "recording"))),
             ("live", .object([("until", live["until"] ?? .int(0))])),
             ("notes", .null),
             ("notes_stale", .bool(false)),

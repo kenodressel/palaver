@@ -1906,6 +1906,9 @@ button.variant.drop:hover .x, button.variant.drop:focus-visible .x { color: var(
 .record-card.compact.recording .record-text .pill,
 .record-card.compact.recording .record-actions { flex: none; }  /* only the time gives way, never under the Stop button */
 .record-card.compact.recording .record-text .meta { overflow: hidden; text-overflow: ellipsis; }
+.record-open { margin: -6px; padding: 6px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; }
+.record-open:hover { background: var(--hover); }
 
 /* Live now: large, only while a call is recorded. */
 .live-now { padding: 20px 24px 16px; border-radius: var(--card); background: var(--surface);

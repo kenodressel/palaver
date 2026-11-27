@@ -56,6 +56,17 @@ def test_the_running_recording_shows_with_its_stop(page, app_server):
     assert app_server.recording.recorded == [("stop", LIVE)]
 
 
+def test_the_running_recording_opens_its_live_transcript(page, app_server):
+    # The card atop the list is the way to the call being recorded: a click on it opens its transcript (not only Stop).
+    goto(page, app_server, f"#/{A}")
+    page.get_by_role("tab", name="Notes").click()  # the tab last looked at does not decide
+    card = page.locator("#list .record-card")
+    card.get_by_role("button", name="Open the recording").click()
+    expect(page).to_have_url(f"{app_server.url}#/{LIVE}")
+    expect(page.get_by_role("tab", name="Transcript")).to_have_attribute("aria-selected", "true")
+    assert app_server.recording.recorded == []  # not stopped
+
+
 @pytest.mark.parametrize("width", [320, 260, 220])
 def test_the_running_recordings_time_never_runs_under_its_stop(page, app_server, width):
     # Fonts and the list's width vary by Mac: the card is made narrow on purpose.
