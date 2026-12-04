@@ -66,22 +66,29 @@ public enum CoachAPI {
             let monologues = r["monologues"] ?? .null
             let one = r["talk"]?["people"].flatMap { PyNum($0) }.map { $0 == 2 } ?? false
             let projects: [JSONValue] = (m?["projects"]?.arrayValue ?? []).compactMap { $0["name"] }
-            return .object([
+            // In parts: one literal this long is more than CI's compiler type-checks in time.
+            let longest: JSONValue = monologues.truthy ? (monologues.arrayValue?.first?["seconds"] ?? .null) : .int(0)
+            let counted: [JSONValue] = terms(found[id]!, glossary).map { .object([("term", .string($0.term)), ("count", .int($0.count))]) }
+            var fields: [(String, JSONValue)] = [
                 ("id", .string(id)), ("title", m?["title"] ?? .null), ("start", m?["start"] ?? .null),
                 ("people", at("talk", "people")), ("share", at("talk", "share")), ("wpm", at("pace", "wpm")),
                 ("fillers", at("fillers", "per_minute")), ("language", r["language"] ?? .null),
-                ("longest", monologues.truthy ? (monologues.arrayValue?.first?["seconds"] ?? .null) : .int(0)),
+                ("longest", longest),
                 ("questions", at("questions", "count")), ("interruptions", at("interruptions", "by_me")),
-                // What the charts add.
+            ]
+            // What the charts add.
+            fields += [
                 ("kind", .string(one ? "1:1" : "group")), ("fair", at("talk", "fair")),
                 ("duration", m?["duration"] ?? .null), ("minutes_talked", r["minutes_talked"] ?? .null),
                 ("words", at("words", "me")), ("words_all", at("words", "all")),
                 ("questions_per_hour", at("questions", "per_hour")), ("cut_off", at("interruptions", "of_me")),
+            ]
+            fields += [
                 ("fastest", r["pace"]?["fastest"]?["wpm"] ?? .null), ("monologues", .int(monologues.arrayValue?.count ?? 0)),
                 ("names", m?["people"] ?? .array([])), ("projects", .array(projects)),
-                ("series", m?["series"]?["name"] ?? .null),
-                ("terms", .array(terms(found[id]!, glossary).map { .object([("term", .string($0.term)), ("count", .int($0.count))]) })),
-            ])
+                ("series", m?["series"]?["name"] ?? .null), ("terms", .array(counted)),
+            ]
+            return .object(fields)
         }
         return .object([("baseline", try Coach.baseline(results.values)), ("meetings", .array(rows)),
                         ("trends", try Coach.trends(Coach.history(app.outputDir, userName: app.userName, stores: app.stores))),
