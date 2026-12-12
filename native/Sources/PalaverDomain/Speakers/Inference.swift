@@ -1,5 +1,6 @@
 // Speakers named by inference (inference.py, issue #38). With the calendar and enough meetings, many voices can be named
 // without anyone typing a name:
+// - teams: Teams highlighted that person as active speaker during most of this voice's turns;
 // - calendar: a 1:1 — one other person invited, one other voice that talks;
 // - elimination: five invited, four of them named; the one voice left is the one person left;
 // - intersection: a voice that recurs in several meetings; the only invitee all of those meetings share;
@@ -19,7 +20,15 @@ public enum Inference {
     /// Other unnamed voices may talk at most this share of the inferred one.
     public static let MINOR_SHARE = 0.2
     /// How sure each rule is on its own, and the least a chain may end with.
-    public static let CONFIDENCE = PyDict<Double>([("calendar", 0.9), ("elimination", 0.85), ("intersection", 0.75)])
+    public static let CONFIDENCE = PyDict<Double>([("teams", 0.9), ("calendar", 0.9), ("elimination", 0.85), ("intersection", 0.75)])
+    /// Minimum overlap (seconds) between a voice's turns and Teams' active-speaker highlight for one person.
+    public static let TEAMS_MIN_OVERLAP = 5.0
+    /// Minimum share of a voice's Teams-highlighted time belonging to the winning person.
+    public static let TEAMS_MIN_SHARE = 0.65
+    /// Minimum fraction of a voice's total talk time covered by the winning person's Teams highlight.
+    public static let TEAMS_MIN_COVERAGE = 0.25
+    /// The winning person must overlap at least this many times more than the runner-up.
+    public static let TEAMS_MARGIN = 2.0
     /// A clear voice match, or only among the invitees.
     public static let VOICE_CONFIDENCE: [Bool: Double] = [true: 0.9, false: 0.8]
     /// imported: a name the sender gave (#58).
@@ -60,8 +69,10 @@ public enum Inference {
         let blocked: Set<ScalarKey>
         /// label → casefolded names it is not (each once).
         let rejected: PyDict<[String]>
+        /// label → (name → overlap seconds) from `active-speaker.jsonl` (Teams highlights).
+        var activeSpeaker: PyDict<PyDict<Double>> = PyDict()
 
-        /// The same meeting with its invitees resolved to `known` (#31: the files are read once, not again for the
+        /// The same meeting with its invitees and active-speaker names resolved to `known` (#31: the files are read once, not again for the
         /// names the first look found).
         func knowing(_ known: [String]) -> Meeting {
             var m = self
@@ -69,6 +80,18 @@ public enum Inference {
                 if let resolved = CalendarEvents.resolve(name, known), !resolved.isEmpty { return resolved }
                 return name
             } }
+            if !activeSpeaker.isEmpty {
+                var resolved = PyDict<PyDict<Double>>()
+                for (label, byName) in activeSpeaker {
+                    var next = PyDict<Double>()
+                    for (name, seconds) in byName {
+                        let canonical = CalendarEvents.resolve(name, known).flatMap { $0.isEmpty ? nil : $0 } ?? name
+                        next[canonical] = (next[canonical] ?? 0) + seconds
+                    }
+                    resolved[label] = next
+                }
+                m.activeSpeaker = resolved
+            }
             return m
         }
 
@@ -94,6 +117,73 @@ public enum Inference {
         for n in names {
             let key = Py.casefold(n)
             if seen.insert(ScalarKey(key)).inserted { out.append(key) }
+        }
+        return out
+    }
+
+    /// Total overlap (seconds) between each non-ignored diarization label's turns and each person's Teams
+    /// active-speaker stretches. `excludeUser`: never assign the local user's own name to a remote voice.
+    static func overlapBySpeaker(turns: [SpeakerTurn], spans: [ActiveSpeakerSpan], ignored: Set<ScalarKey>,
+                                 excludeUser: String = "") -> PyDict<PyDict<Double>> {
+        guard !turns.isEmpty, !spans.isEmpty else { return PyDict() }
+        let userKey = excludeUser.isEmpty ? nil : ScalarKey(Py.casefold(excludeUser))
+        var displayName: [ScalarKey: String] = [:]
+        var normalized: [(name: String, start: Double, end: Double)] = []
+        normalized.reserveCapacity(spans.count)
+        for span in spans where span.end > span.start {
+            let key = ScalarKey(Py.casefold(span.name))
+            if let userKey, key == userKey { continue }
+            let canonical = displayName[key] ?? { displayName[key] = span.name; return span.name }()
+            normalized.append((name: canonical, start: span.start, end: span.end))
+        }
+        guard !normalized.isEmpty else { return PyDict() }
+        var out = PyDict<PyDict<Double>>()
+        for turn in turns where !ignored.contains(ScalarKey(turn.speaker)) && turn.end > turn.start {
+            for span in normalized {
+                let overlap = min(turn.end, span.end) - max(turn.start, span.start)
+                guard overlap > 0 else { continue }
+                var byName = out[turn.speaker] ?? PyDict<Double>()
+                byName[span.name] = (byName[span.name] ?? 0) + overlap
+                out[turn.speaker] = byName
+            }
+        }
+        return out
+    }
+
+    /// Matches provisional or final diarization labels to Teams active-speaker spans, resolving against `known`.
+    /// Used by both post-meeting inference and the live meeting page.
+    public static func matchTeams(turns: [SpeakerTurn], spans: [ActiveSpeakerSpan], talk: PyDict<Double>,
+                                  known: [String] = [], ignored: Set<ScalarKey> = [],
+                                  excludeUser: String = "") -> PyDict<String> {
+        let raw = overlapBySpeaker(turns: turns, spans: spans, ignored: ignored, excludeUser: excludeUser)
+        guard !raw.isEmpty else { return PyDict() }
+        var resolved = PyDict<PyDict<Double>>()
+        for (label, byName) in raw {
+            var next = PyDict<Double>()
+            for (name, seconds) in byName {
+                let canonical = CalendarEvents.resolve(name, known).flatMap { $0.isEmpty ? nil : $0 } ?? name
+                next[canonical] = (next[canonical] ?? 0) + seconds
+            }
+            resolved[label] = next
+        }
+        var proposals: [(label: String, name: String, overlap: Double)] = []
+        for label in Py.stableSorted(resolved.keys, by: Py.less) {
+            guard let totalTalk = talk[label], totalTalk > 0, let byName = resolved[label] else { continue }
+            let ranked = Py.stableSorted(Array(byName)) { a, b in a.value > b.value || (a.value == b.value && Py.less(a.key, b.key)) }
+            guard let best = ranked.first else { continue }
+            let totalMatched = Py.sum(ranked.map(\.value))
+            guard best.value >= TEAMS_MIN_OVERLAP,
+                  totalMatched > 0, best.value / totalMatched >= TEAMS_MIN_SHARE,
+                  best.value / totalTalk >= TEAMS_MIN_COVERAGE else { continue }
+            if ranked.count > 1, best.value < TEAMS_MARGIN * ranked[1].value { continue }
+            proposals.append((label: label, name: best.key, overlap: best.value))
+        }
+        var out = PyDict<String>()
+        var used = Set<ScalarKey>()
+        for p in proposals.sorted(by: { $0.overlap > $1.overlap || ($0.overlap == $1.overlap && Py.less($0.label, $1.label)) }) {
+            if used.insert(ScalarKey(Py.casefold(p.name))).inserted {
+                out[p.label] = p.name
+            }
         }
         return out
     }
@@ -148,12 +238,16 @@ public enum Inference {
                 guard v.allSatisfy(\.isFinite), v.contains(where: { $0 != 0 }) else { continue }
                 embeddings[label] = VoiceMath.unit(v)
             }
-            let talk = PyDict(Speakers.talkSeconds(Speakers.mergedTurns(turns, merges)).filter { !ignored.contains(ScalarKey($0.key)) }
+            let merged = Speakers.mergedTurns(turns, merges)
+            let talk = PyDict(Speakers.talkSeconds(merged).filter { !ignored.contains(ScalarKey($0.key)) }
                 .map { ($0.key, $0.value) })
+            let activeSpeaker = overlapBySpeaker(turns: merged, spans: ActiveSpeakerWatcher.load(paths.activeSpeaker),
+                                                 ignored: ignored, excludeUser: userName)
             fixed = PyDict(fixed.filter { !ignored.contains(ScalarKey($0.key)) }.map { ($0.key, $0.value) })
             let title = Titles.resolve(paths, event: .known(event), stores: stores).title
             out.append(Meeting(id: name, title: (title?.isEmpty ?? true) ? name : title!, embeddings: embeddings, talk: talk,
-                               candidates: nil, invitees: invitees, fixed: fixed, blocked: blocked, rejected: notNames)
+                               candidates: nil, invitees: invitees, fixed: fixed, blocked: blocked, rejected: notNames,
+                               activeSpeaker: activeSpeaker)
                 .knowing(known))
         }
         return out
@@ -233,6 +327,30 @@ public enum Inference {
 
         for _ in 0..<ROUNDS {
             var added = false
+            // Teams active-speaker highlights: match each diarized voice to the person Teams highlighted during its turns.
+            for m in meetings where !m.activeSpeaker.isEmpty {
+                let names = named(m)
+                var proposals: [(label: String, name: String, overlap: Double, totalTalk: Double)] = []
+                for label in Py.stableSorted(m.activeSpeaker.keys, by: Py.less)
+                where names[label] == nil && !m.blocked.contains(ScalarKey(label)) {
+                    guard let totalTalk = m.talk[label], totalTalk > 0, let byName = m.activeSpeaker[label] else { continue }
+                    let ranked = Py.stableSorted(Array(byName)) { a, b in a.value > b.value || (a.value == b.value && Py.less(a.key, b.key)) }
+                    guard let best = ranked.first else { continue }
+                    let totalMatched = Py.sum(ranked.map(\.value))
+                    guard best.value >= TEAMS_MIN_OVERLAP,
+                          totalMatched > 0, best.value / totalMatched >= TEAMS_MIN_SHARE,
+                          best.value / totalTalk >= TEAMS_MIN_COVERAGE else { continue }
+                    if ranked.count > 1, best.value < TEAMS_MARGIN * ranked[1].value { continue }
+                    proposals.append((label: label, name: best.key, overlap: best.value, totalTalk: totalTalk))
+                }
+                for p in proposals.sorted(by: { $0.overlap > $1.overlap || ($0.overlap == $1.overlap && Py.less($0.label, $1.label)) }) {
+                    let pct = Int((p.overlap / p.totalTalk * 100).rounded())
+                    let secs = Int(p.overlap.rounded())
+                    let why = "Teams highlighted \(p.name) during \(secs) s (\(pct)%) of this voice."
+                    added = try add(m, p.label, Entry(name: p.name, rule: "teams", why: why,
+                                                      confidence: CONFIDENCE["teams"]!, depends: [])) || added
+                }
+            }
             for m in meetings {
                 guard let candidates = m.candidates else { continue }
                 let names = named(m)

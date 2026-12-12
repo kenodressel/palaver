@@ -245,7 +245,7 @@ export function laneCommands(m, s) {
     s.clips?.length ? { name: "playVoice", label: "Play Voice", enabled: true } : undefined,
     others.length ? { name: "mergeInto", label: "Merge Into…", enabled: !busy } : undefined,
     s.name && (s.named_by === "voice" || s.named_by === "inferred")
-      ? { name: "notName", label: `Not ${s.name}`, enabled: true } : undefined,
+      ? { name: "notName", label: `Not ${s.name}`, enabled: !(busy && s.named_by === "inferred") } : undefined,
     // A voice the user can't name: no to-do while it has none (it can still be named any time).
     s.name || s.shared ? undefined
       : { name: "unknown", label: s.unknown ? "Ask Me Again" : "Don't Know Who This Is", enabled: !busy },
@@ -1984,8 +1984,8 @@ export function voicesQuestion(voices, from) {
 
 // How an inferred name came about, as the lane says it; one from an import
 // says who named the speaker.
-const INFERRED_RULES = { calendar: "from the calendar", elimination: "by elimination", intersection: "across meetings",
-  voice: "same voice" };
+const INFERRED_RULES = { teams: "from Teams", calendar: "from the calendar", elimination: "by elimination",
+  intersection: "across meetings", voice: "same voice" };
 const IMPORTED_HOW = { hand: (by) => `named by ${by}`, voice: (by) => `${by}’s voice match`,
   inferred: (by) => `${by}’s guess`, exporter: (by) => `${by}’s microphone` };
 export function inferredText(inferred) {

@@ -108,6 +108,45 @@ private final class Said: @unchecked Sendable {
         #expect(TeamsCallWindow.personName("thanks everyone") == nil)
         #expect(TeamsCallWindow.personName("I think we should ship it before the review") == nil)
         #expect(TeamsCallWindow.personName("anna@contoso.com") == nil)
+        #expect(TeamsCallWindow.personName("Calling...") == nil)
+    }
+
+    @Test func rosterUsesStructuralItemsAndIgnoresSidebarControlsAndStatusIcons() {
+        // Real new Teams structure: an outer Participants sidebar (AXGroup) with controls and an Attendees outline
+        // containing `calling-roster-item-...` rows whose children hold status icons and texts.
+        let item1 = Node([
+            "AXRole": "AXGroup",
+            "AXDOMIdentifier": "calling-roster-item-8:orgid:00000000-0000-0000-0000-000000000001",
+            "AXDescription": "Anna Huber, Unmuted",
+        ], [
+            text("Anna Huber"),
+            Node(["AXRole": "AXImage", "AXDOMIdentifier": "roster-mic-button-1", "AXDescription": "Unmuted"]),
+        ])
+        let item2 = Node([
+            "AXRole": "AXGroup",
+            "AXDOMIdentifier": "calling-roster-item-8:orgid:00000000-0000-0000-0000-000000000002",
+            "AXDescription": "Ben Weiss, Unmuted",
+        ], [
+            text("Ben Weiss"),
+            Node(["AXRole": "AXGroup", "AXDOMIdentifier": "roster-user-message-2"], [text("Calling...")]),
+        ])
+        let attendees = Node(["AXRole": "AXOutline", "AXDescription": "Attendees"], [
+            // Real new Teams sets AXTitle on the AXRow wrapping calling-roster-item-...
+            Node(["AXRole": "AXRow", "AXTitle": "Anna Huber, Unmuted"], [item1]),
+            Node(["AXRole": "AXRow"], [item2]),
+        ])
+        let sidebar = Node(["AXRole": "AXGroup", "AXDescription": "Participants"], [
+            button("", "Close participants pane"),
+            Node(["AXRole": "AXHeading", "AXTitle": "Participants"]),
+            Node(["AXRole": "AXGroup"], [text("Some Future Sidebar Label")]),
+            attendees,
+        ])
+        let win = Node(["AXRole": "AXWindow", "AXTitle": "Sync | Microsoft Teams"], [
+            button("microphone-button", "Mute mic"),
+            sidebar,
+        ])
+        let info = TeamsCallWindow.read(windows: [win])
+        #expect(info == CallWindowInfo(title: "Sync", participants: ["Anna Huber", "Ben Weiss"]))
     }
 
     private func folder() -> URL {

@@ -279,4 +279,60 @@ extension PeopleRoot {
         #expect(PythonJSON.read(known.speakersAuto)?["SPEAKER_00"]?["name"]?.stringValue == "Ben Weiss")
         #expect(PythonJSON.read(m.speakersRejected) == .object([("SPEAKER_01", .strings(["Ben Weiss"]))]))
     }
+
+    @Test func test_teams_active_speaker_names_voices_without_calendar() throws {
+        let r = PeopleRoot(); defer { r.remove() }
+        // No calendar event, no voice bank: Teams highlights alone name both speakers.
+        let m = r.meeting("2026-10-20T10-00-00", [("SPEAKER_00", Self.ANNA, 60), ("SPEAKER_01", Self.BEN, 60)],
+                          start: PeopleRoot.T0, duration: 120, user: false)
+        let lines = [
+            #"{"name":"Anna Huber","start":2.0,"end":55.0}"#,
+            #"{"name":"Ben Weiss","start":62.0,"end":118.0}"#,
+        ].joined(separator: "\n") + "\n"
+        try lines.write(to: m.activeSpeaker, atomically: true, encoding: .utf8)
+
+        #expect(try r.refresh() == 1)
+        let anna = try #require(entry(m, "SPEAKER_00"))
+        let ben = try #require(entry(m, "SPEAKER_01"))
+        #expect(anna["name"]?.stringValue == "Anna Huber" && anna["rule"]?.stringValue == "teams" && anna["confidence"]?.doubleValue == 0.9)
+        #expect(ben["name"]?.stringValue == "Ben Weiss" && ben["rule"]?.stringValue == "teams" && ben["confidence"]?.doubleValue == 0.9)
+        #expect(r.names(m)["SPEAKER_00"] == "Anna Huber" && r.names(m)["SPEAKER_01"] == "Ben Weiss")
+    }
+
+    @Test func test_teams_active_speaker_ignores_ambiguous_or_tiny_overlap() throws {
+        let r = PeopleRoot(); defer { r.remove() }
+        let m = r.meeting("2026-10-20T10-00-00", [("SPEAKER_00", Self.ANNA, 100), ("SPEAKER_01", Self.BEN, 100)],
+                          start: PeopleRoot.T0, duration: 200, user: false)
+        // SPEAKER_00 [0..100): split 50/50 between Anna and Ben (ambiguous).
+        // SPEAKER_01 [100..200): only 6s of Carl (6% coverage < 25%).
+        let lines = [
+            #"{"name":"Anna Huber","start":0.0,"end":45.0}"#,
+            #"{"name":"Ben Weiss","start":45.0,"end":90.0}"#,
+            #"{"name":"Carl Lang","start":100.0,"end":106.0}"#,
+        ].joined(separator: "\n") + "\n"
+        try lines.write(to: m.activeSpeaker, atomically: true, encoding: .utf8)
+
+        #expect(try r.refresh() == 0)
+        #expect(Inference.load(m).isEmpty)
+    }
+
+    @Test func test_teams_active_speaker_feeds_elimination_and_respects_rejection() throws {
+        let r = PeopleRoot(); defer { r.remove() }
+        let m = r.inferMeeting("2026-10-20T10-00-00", [("SPEAKER_00", Self.ANNA, 60), ("SPEAKER_01", Self.BEN, 60)],
+                               ["Anna Huber", "Ben Weiss"])
+        // Teams only highlighted Anna during SPEAKER_00 [0..60); elimination names SPEAKER_01 as Ben.
+        try (#"{"name":"Anna Huber","start":5.0,"end":55.0}"# + "\n")
+            .write(to: m.activeSpeaker, atomically: true, encoding: .utf8)
+
+        #expect(try r.refresh() == 1)
+        #expect(entry(m, "SPEAKER_00")?["rule"]?.stringValue == "teams")
+        #expect(entry(m, "SPEAKER_00")?["name"]?.stringValue == "Anna Huber")
+        #expect(entry(m, "SPEAKER_01")?["rule"]?.stringValue == "elimination")
+        #expect(entry(m, "SPEAKER_01")?["name"]?.stringValue == "Ben Weiss")
+
+        // Rejecting the Teams-inferred name clears both it and the elimination that depended on it.
+        try r.nameSpeaker(m, "SPEAKER_00", "")
+        #expect(entry(m, "SPEAKER_00") == nil)
+        #expect(entry(m, "SPEAKER_01") == nil)
+    }
 }

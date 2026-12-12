@@ -27,7 +27,8 @@ public enum LivePage {
         }
         let talk = Speakers.talkSeconds(turns)
         let bank = VoiceBank(directory: app.stores.voices)
-        let invited = CalendarEvents.invitedNames(paths, try bank.names().keys, userName: userName)
+        let knownNames = try bank.names().keys
+        let invited = CalendarEvents.invitedNames(paths, knownNames, userName: userName)
         var recognized = PyDict<(String, Double)>()
         if embeddings.truthy {  // a short talker's voice is never read (recognize skips it first)
             let vectors = PyDict(try voices.map { v in
@@ -38,9 +39,21 @@ public enum LivePage {
         let given = Speakers.loadLiveNames(paths)
         let named = given.isEmpty ? PyDict<String>() : try Speakers.matchLiveNames(
             PyDict(try voices.map { ($0.0, try vector($0.1)) }), given)
+        let liveActive = ActiveSpeakerWatcher.loadLive(history: paths.activeSpeaker, nowFile: paths.activeSpeakerNow)
+        let teamsNamed = liveActive.spans.isEmpty ? PyDict<String>() : Inference.matchTeams(
+            turns: turns, spans: liveActive.spans, talk: talk, known: knownNames, excludeUser: userName)
         var names = PyDict<String>()
         for (label, hit) in recognized { names[label] = hit.0 }
         for (label, name) in named { names[label] = name }
+        // Never assign a Teams-inferred name that is already taken by a manual or voice-recognized speaker.
+        var usedNames = Set(names.values.map { ScalarKey(Py.casefold($0)) })
+        var appliedTeams = PyDict<String>()
+        for (label, name) in teamsNamed where names[label] == nil {
+            if usedNames.insert(ScalarKey(Py.casefold(name))).inserted {
+                names[label] = name
+                appliedTeams[label] = name
+            }
+        }
 
         var labels: [String] = [], seen = Set<ScalarKey>()
         for label in talk.keys + raw.map(\.speaker).filter({ !Py.same($0, userName) })
@@ -62,14 +75,23 @@ public enum LivePage {
         ])]
         for label in labels {
             let auto = recognized[label]
-            speakers.append(.object([
+            var fields: [(String, JSONValue)] = [
                 ("label", .string(label)), ("name", .str(names[label])), ("display", .string(display[label]!)),
                 ("is_user", .bool(false)),
-                ("named_by", named[label] != nil ? .string("you") : auto != nil ? .string("voice") : .null),
+                ("named_by", named[label] != nil ? .string("you") : auto != nil ? .string("voice") : appliedTeams[label] != nil ? .string("inferred") : .null),
                 ("recognized", auto.map { .object([("name", .string($0.0)), ("similarity", .double(Py.round($0.1, 2)))]) } ?? .null),
                 ("guesses", .array([])), ("maybe", .array([])), ("merged", .array([])), ("clips", .array([])),
                 ("talk_seconds", .double(Py.round(talk[label] ?? 0.0, 1))),
-            ]))
+            ]
+            if let teamName = appliedTeams[label] {
+                fields.append(("inferred", .object([
+                    ("name", .string(teamName)),
+                    ("rule", .string("teams")),
+                    ("why", .string("Teams highlighted \(teamName) while this voice was speaking.")),
+                    ("confidence", .double(Inference.CONFIDENCE["teams"]!)),
+                ])))
+            }
+            speakers.append(.object(fields))
         }
         let event = CalendarEvents.load(paths)
         let (title, titleFrom) = Titles.resolve(paths, event: .known(event), meetingNotes: .known(nil), stores: app.stores)
@@ -126,6 +148,10 @@ public enum LivePage {
         }
         let userName = app.userName
         let glossary = Glossary.current(stores: app.stores)
+        let rawActive = ActiveSpeakerWatcher.loadLive(history: paths.activeSpeaker, nowFile: paths.activeSpeakerNow,
+                                                      now: now ?? Date().timeIntervalSince1970)
+        let remoteSpans = rawActive.spans.filter { userName.isEmpty || !Py.same(Py.casefold($0.name), Py.casefold(userName)) }
+        let remoteCurrent = rawActive.current.filter { userName.isEmpty || !Py.same(Py.casefold($0), Py.casefold(userName)) }
         // Each line with its start and end as stream.json has them: `round` keeps an int an int.
         var raw: [(u: Utterance, start: JSONValue, end: JSONValue)] = []
         for track in ["mic", "system"] {
@@ -133,9 +159,13 @@ public enum LivePage {
             for d in found {
                 guard case .object = d, let start = number(d["start"]), let end = number(d["end"]),
                       case .string(let text)? = d["text"], start >= since else { continue }
-                let u = track == "mic"
-                    ? Utterance(speaker: userName, start: start, end: end, text: text)
-                    : Utterance(speaker: "Others", start: start, end: end, text: text, label: "stream")
+                let u: Utterance
+                if track == "mic" {
+                    u = Utterance(speaker: userName, start: start, end: end, text: text)
+                } else {
+                    let who = ActiveSpeakerWatcher.speaker(for: start, end: end, in: remoteSpans) ?? "Others"
+                    u = Utterance(speaker: who, start: start, end: end, text: text, label: "stream")
+                }
                 raw.append((u, d["start"]!, d["end"]!))
             }
         }
@@ -159,14 +189,28 @@ public enum LivePage {
         let until = stream["until"].flatMap { number($0) != nil ? $0 : nil } ?? .int(0)
         let speaking = stream["speaking"].flatMap { s -> JSONValue? in if case .object = s { return s } else { return nil } }
         let questions = stream["questions"].flatMap { q -> JSONValue? in if case .array = q { return q } else { return nil } }
-        return .object([
+        var fields: [(String, JSONValue)] = [
             ("stream", .bool(true)),
             ("until", until),
             ("lines", .array(lines)),
             ("draft", .object([("system", clean(draft?["system"])), ("mic", clean(draft?["mic"]))])),
             ("speaking", speaking ?? .object([])),
             ("questions", questions ?? .array([])),
-        ])
+        ]
+        var activeSpeaker: String?
+        if remoteCurrent.count == 1 {
+            activeSpeaker = remoteCurrent[0]
+        } else if remoteCurrent.isEmpty, speaking?["others"] == .bool(true), let untilSec = number(until) {
+            // Brief Teams highlight drop mid-sentence: hold the last speaker for up to 2 s to avoid draft flicker.
+            if let recent = remoteSpans.filter({ $0.end <= untilSec + 1.0 && untilSec - $0.end <= 2.0 })
+                .max(by: { $0.end < $1.end }) {
+                activeSpeaker = recent.name
+            }
+        }
+        if let activeSpeaker {
+            fields.append(("active_speaker", .string(activeSpeaker)))
+        }
+        return .object(fields)
     }
 
     /// `np.asarray(value, dtype=float)` of a live voice: a list of ints, floats and booleans.

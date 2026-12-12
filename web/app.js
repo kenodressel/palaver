@@ -1572,13 +1572,13 @@ function renderRibbon(m, color) {
         s.merged.map((x) => h("button", { class: "by-voice", title: `${x.display} was merged into this speaker. Click to split it off again.`,
           onclick: () => splitOff(m.id, s, x) }, `${x.display} ×`))));
     }
-    if (s.named_by === "inferred") {
-      // Why the name was inferred, and a yes or no.
+    if (s.named_by === "inferred" && s.inferred) {
+      // Why the name was inferred, and a yes or no (live recordings confirm or overwrite, no rejection yet).
       group.append(h("div", { class: "hints inferred-row" },
         h("span", { class: "inferred" }, inferredText(s.inferred)),
         h("span", { class: "inferred-why", title: `${Math.round(s.inferred.confidence * 100)}% sure` }, s.inferred.why),
         h("button", { class: "chip", onclick: () => nameSpeaker(m.id, s, s.name) }, `Yes, ${s.name}`),
-        h("button", { type: "button", class: "btn btn-quiet small", onclick: () => nameSpeaker(m.id, s, "") }, "No")));
+        m.status !== "recording" ? h("button", { type: "button", class: "btn btn-quiet small", onclick: () => nameSpeaker(m.id, s, "") }, "No") : null));
     }
 
     const hints = [];
@@ -2295,7 +2295,7 @@ function streamRows(m, color) {
   for (const l of s.lines.filter((l) => l.start >= since)) {
     rows.push(row(l.speaker, l.label ? "var(--ink-3)" : color(null), clock(l.start), lineText(l), l.label ? "others" : ""));
   }
-  if (s.draft?.system) rows.push(row("Others", "var(--ink-3)", "", s.draft.system, "draft"));
+  if (s.draft?.system) rows.push(row(s.active_speaker || "Others", "var(--ink-3)", "", s.draft.system, "draft"));
   return rows;
 }
 

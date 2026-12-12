@@ -54,7 +54,7 @@ public enum Cutting {
     static let _CONTENT: [KeyPath<RecordingPaths, URL>] = [
         \.micRawWav, \.micWav, \.systemWav, \.meta, \.language, \.transcriptMd, \.speakerEmbeddings, \.speakers,
         \.speakersAuto, \.speakersMerged, \.speakersIgnored, \.speakersInferred, \.speakersRejected, \.speakersUnknown,
-        \.transcription, _LINES,
+        \.transcription, \.activeSpeaker, _LINES,
     ] + _DATA
     /// Lines said to be someone else's (#12): by time like the data, kept only while there are any.
     static let _LINES: KeyPath<RecordingPaths, URL> = \.speakersLines
@@ -124,6 +124,11 @@ public enum Cutting {
                 let fixes = JSONValue.array(Speakers.loadLineSpeakers(paths))
                 try writeLines(tail, try slice(fixes, at, .float(.infinity), -at))
                 try writeLines(paths, try slice(fixes, .float(0), at, .float(0)))
+            }
+            if exists(paths.activeSpeaker) {
+                let spans = ActiveSpeakerWatcher.load(paths.activeSpeaker)
+                try writeActiveSpeaker(tail, sliceActiveSpeaker(spans, at.double, .infinity, -at.double))
+                try writeActiveSpeaker(paths, sliceActiveSpeaker(spans, 0, at.double, 0))
             }
             let files = try labelFiles(paths)
             try keepLabels(paths, files, head: true)
@@ -299,6 +304,11 @@ public enum Cutting {
                 var bFixes = try slice(.array(Speakers.loadLineSpeakers(second)), .float(0), .float(.infinity), .float(offset))
                 if same(other.folder, first.folder) { aFixes = aFixes.map { renamed($0, relabel) } } else { bFixes = bFixes.map { renamed($0, relabel) } }
                 try writeLines(keep, aFixes + bFixes)
+                if exists(first.activeSpeaker) || exists(second.activeSpeaker) {
+                    let aSpans = sliceActiveSpeaker(ActiveSpeakerWatcher.load(first.activeSpeaker), 0, aKeep, 0)
+                    let bSpans = sliceActiveSpeaker(ActiveSpeakerWatcher.load(second.activeSpeaker), 0, .infinity, offset)
+                    try writeActiveSpeaker(keep, (aSpans + bSpans).sorted { ($0.start, $0.name) < ($1.start, $1.name) })
+                }
                 try joinLabels(keep, other, relabel)
             }
 
@@ -706,6 +716,25 @@ public enum Cutting {
     private static func writeLines(_ paths: RecordingPaths, _ fixes: [JSONValue]) throws {
         if fixes.isEmpty { return try unlink(paths.speakersLines) }
         try write(paths.speakersLines, .array(try Py.stableSorted(fixes) { try num($0["start"], "start") < num($1["start"], "start") }))
+    }
+
+    private static func sliceActiveSpeaker(_ spans: [ActiveSpeakerSpan], _ from: Double, _ to: Double, _ shift: Double) -> [ActiveSpeakerSpan] {
+        spans.compactMap { s in
+            let lo = max(s.start, from), hi = min(s.end, to)
+            guard hi > lo else { return nil }
+            let start = ((lo + shift) * 100).rounded() / 100
+            let end = ((hi + shift) * 100).rounded() / 100
+            guard end > start else { return nil }
+            return ActiveSpeakerSpan(name: s.name, start: start, end: end)
+        }
+    }
+
+    private static func writeActiveSpeaker(_ paths: RecordingPaths, _ spans: [ActiveSpeakerSpan]) throws {
+        if spans.isEmpty { return try unlink(paths.activeSpeaker) }
+        let text = spans.map { JSONLines.object([("name", $0.name), ("start", $0.start), ("end", $0.end)]) + "\n" }.joined()
+        let tmp = paths.activeSpeaker.appendingPathExtension("tmp")
+        try Data(text.utf8).write(to: tmp)
+        try rename(tmp, paths.activeSpeaker)
     }
 
     /// `_renamed`: an item's `speaker`, `label` and `from` (a corrected line's voice) relabeled.

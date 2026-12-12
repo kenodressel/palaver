@@ -328,6 +328,12 @@ public enum DaemonFactory {
                 }, log: log)
             }
         }
+        // Who Teams highlights as speaking (Accessibility): stretches in active-speaker.jsonl for Inference.
+        // With the real capture only; Accessibility as the mute has it (never asked for here).
+        let activeSpeaker: (String) -> ((URL, @escaping @Sendable (String) -> Void) -> ActiveSpeakerWatcher)? = { trigger in
+            guard sources == nil, trigger == CallApp.teams.rawValue else { return nil }
+            return { folder, log in ActiveSpeakerWatcher(app: trigger, reader: AXTeamsActiveSpeaker(), folder: folder, log: log) }
+        }
         var deps = DaemonDeps(
             detect: { detector.detect(recording: $0) },
             newSession: { trigger in
@@ -335,7 +341,8 @@ public enum DaemonFactory {
                 return RecordingSession(outputDir: config.outputDir, trigger: trigger,
                                         capture: { folder, sessionLog in
                                             LiveCapture(folder: folder, log: sessionLog, sources: captureSources(), mute: muted,
-                                                        gatesMic: gates, callWindow: callWindow(trigger))
+                                                        gatesMic: gates, callWindow: callWindow(trigger),
+                                                        activeSpeaker: activeSpeaker(trigger))
                                         },
                                         stamp: stamp, usage: usage)
             },

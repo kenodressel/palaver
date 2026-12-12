@@ -318,4 +318,48 @@ private final class Fixture {
         #expect(dumps(.array(times)) == "[[69.5, 70], [70, 72.46]]")
         #expect(tail["until"] == .int(75))
     }
+
+    @Test func test_stream_and_live_page_name_speakers_from_teams_highlights() throws {
+        let f = try Fixture()
+        let paths = try recording(f.out)
+        let now = 1_765_500_000.0
+        try streamJSON(paths, updatedAt: now)
+        // History covers SPEAKER_00 [3..15) and stream line at [70..72); active-speaker-now covers [73..76) (line at 74 + draft).
+        let history = [
+            #"{"name":"Anna Huber","start":3.0,"end":14.0}"#,
+            #"{"name":"Anna Huber","start":69.5,"end":72.5}"#,
+        ].joined(separator: "\n") + "\n"
+        try history.write(to: paths.activeSpeaker, atomically: true, encoding: .utf8)
+        try write(.object([
+            ("open", .array([.object([("name", .string("Ben Weiss")), ("start", .double(73.0))])])),
+            ("at", .double(76.0)),
+            ("updated_at", .double(now)),
+        ]), to: paths.activeSpeakerNow)
+
+        // Live stream attributes both settled lines and exposes active_speaker for the draft.
+        let tail = try f.stream(since: 60.0, now: now + 1.0)
+        #expect(tail["active_speaker"] == .string("Ben Weiss"))
+        #expect(tail["lines"]?.arrayValue?.map { $0["speaker"]! } == [
+            .string("Anna Huber"), .string("Timo"), .string("Ben Weiss"),
+        ])
+
+        // Live meeting page names provisional SPEAKER_00 from Teams highlights (including the `inferred` object the UI expects).
+        let page = try f.page()
+        #expect(page["transcript"]?.arrayValue?[1]["speaker"] == .string("Anna Huber"))
+        let sp = page["speakers"]?.arrayValue?[1]
+        #expect(sp?["named_by"] == .string("inferred"))
+        #expect(sp?["inferred"]?["rule"] == .string("teams"))
+        #expect(sp?["inferred"]?["confidence"] == .double(0.9))
+        #expect(sp?["inferred"]?["why"]?.stringValue?.contains("Anna Huber") == true)
+
+        // Brief highlight drop while others still speak holds the last speaker (within 2 s of until=75) without flicker.
+        try FileManager.default.removeItem(at: paths.activeSpeakerNow)
+        let held = try f.stream(since: 60.0, now: now + 1.0)
+        // Latest history span ended at 72.5 (2.5 s before until=75.0 -> outside 2 s hold), so no stale hold.
+        #expect(held["active_speaker"] == nil)
+        try (history + #"{"name":"Ben Weiss","start":73.0,"end":74.0}"# + "\n")
+            .write(to: paths.activeSpeaker, atomically: true, encoding: .utf8)
+        let heldRecent = try f.stream(since: 60.0, now: now + 1.0)
+        #expect(heldRecent["active_speaker"] == .string("Ben Weiss"))
+    }
 }

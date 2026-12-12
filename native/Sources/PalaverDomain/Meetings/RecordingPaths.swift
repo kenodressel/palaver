@@ -47,6 +47,10 @@ public struct RecordingPaths: Hashable, Sendable {
     public var speakersRedo: URL { file("speakers_redo.json") }
     /// The meeting's title and people as the call window showed them (#24), while no calendar event matched.
     public var callWindow: URL { file("call-window.json") }
+    /// Who Teams highlighted as speaking during the call (Accessibility), as JSON lines of {name, start, end}.
+    public var activeSpeaker: URL { file("active-speaker.jsonl") }
+    /// Who Teams is highlighting right now while recording, for live transcript attribution.
+    public var activeSpeakerNow: URL { file("active-speaker-now.json") }
     /// The title the user gave the meeting, over the event's and the notes' (titles.py).
     public var title: URL { file("title.json") }
     /// The note template the user chose for this meeting (#13).

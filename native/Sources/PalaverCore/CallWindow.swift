@@ -16,7 +16,15 @@ import Foundation
 public protocol AXNode {
     /// A text attribute ("AXTitle", "AXDescription", "AXRole", "AXDOMIdentifier", …), nil when it has none.
     func string(_ attribute: String) -> String?
+    /// A list of strings (such as "AXDOMClassList"), empty when it has none.
+    func strings(_ attribute: String) -> [String]
     func children() -> [AXNode]
+}
+
+public extension AXNode {
+    func strings(_ attribute: String) -> [String] {
+        string(attribute)?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
+    }
 }
 
 /// What a call window showed.
@@ -51,13 +59,23 @@ public enum TeamsCallWindow {
         "call", "sharing control bar", "screen sharing", "besprechung", "anruf", "kalender", "aktivität",
     ]
 
-    /// A people list: its DOM id begins so (not the button that opens it), or its label begins so.
+    /// New Teams marks every participant row in the roster with this DOM id prefix.
+    static let rosterItemPrefix = "calling-roster-item-"
+    /// A people list container (fallback when no `calling-roster-item-` ids exist): only real list/outline/table
+    /// containers, never an outer sidebar AXGroup holding headers, search fields or close buttons.
+    static let rosterRoles: Set<String> = ["AXList", "AXOutline", "AXTable"]
     static let rosterIds = ["roster", "people-pane", "participants"]
     static let rosterLabels = ["in this meeting", "participants", "people", "attendees", "in dieser besprechung",
                                "teilnehmer", "personen"]
     /// Where the walk never goes: the chat and anything one types or reads messages in.
     static let skippedIds = ["chat", "message", "compose", "ckeditor", "caption", "transcript"]
     static let skippedRoles: Set<String> = ["AXTextArea", "AXTextField"]
+
+    /// Roles inside a people list that are UI controls or status icons, never participant rows.
+    static let nonPersonRoles: Set<String> = [
+        "AXButton", "AXPopUpButton", "AXImage", "AXCheckBox", "AXSlider", "AXHeading", "AXToolbar",
+        "AXMenuButton", "AXDisclosureTriangle",
+    ]
 
     /// Labels in a people list that are controls or headings, not people.
     static let notNames: Set<String> = [
@@ -93,7 +111,7 @@ public enum TeamsCallWindow {
             if ["you", "me", "du", "ich", "sie"].contains(inner) { return nil }
             s = String(s[..<open]).trimmingCharacters(in: .whitespaces)
         }
-        guard !s.isEmpty, s.count <= 60, !notNames.contains(s.lowercased()) else { return nil }
+        guard !s.isEmpty, s.count <= 60, !s.contains("..."), !notNames.contains(s.lowercased()) else { return nil }
         guard s.rangeOfCharacter(from: CharacterSet.decimalDigits.union(CharacterSet(charactersIn: ":/@#?!;|\"…<>=+*_"))) == nil
         else { return nil }
         let words = s.split(whereSeparator: \.isWhitespace)
@@ -114,38 +132,66 @@ public enum TeamsCallWindow {
         return skippedIds.contains { id.contains($0) }
     }
 
+    static func isRosterItem(_ e: AXNode) -> Bool {
+        guard let id = e.string("AXDOMIdentifier")?.lowercased() else { return false }
+        return id.hasPrefix(rosterItemPrefix)
+    }
+
     static func isRoster(_ e: AXNode) -> Bool {
+        guard let role = e.string("AXRole"), rosterRoles.contains(role) else { return false }
         if let id = e.string("AXDOMIdentifier")?.lowercased(), !id.hasSuffix("-button"),
            rosterIds.contains(where: { id.hasPrefix($0) }) { return true }
-        guard let role = e.string("AXRole"), ["AXList", "AXGroup", "AXOutline", "AXTable"].contains(role),
-              let l = label(e)?.lowercased() else { return false }
+        guard let l = label(e)?.lowercased() else { return false }
         return rosterLabels.contains { l == $0 || l.hasPrefix($0 + " ") || l.hasPrefix($0 + " (") }
     }
 
     /// The call window among `windows` (the one holding the mic button) and what it shows; nil without one.
-    /// At most `maxElements` elements are looked at, until `deadline` (host uptime) at the latest.
+    /// Call windows are checked ahead of Chat/Calendar windows, and each window gets its own `maxElements` and
+    /// time budget so a large non-call window cannot starve the call window.
     public static func read(windows: [AXNode], maxElements: Int = maxElements,
-                            deadline: Double = .infinity, now: () -> Double = { ProcessInfo.processInfo.systemUptime }) -> CallWindowInfo? {
-        var seen = 0
-        for window in windows {
+                            deadline: Double = .infinity, perWindowSeconds: Double = 0.25,
+                            now: () -> Double = { ProcessInfo.processInfo.systemUptime }) -> CallWindowInfo? {
+        for window in TeamsActiveSpeaker.prioritized(windows) {
+            let start = now()
+            if start >= deadline { break }
+            let windowDeadline = deadline.isFinite ? min(deadline, start + perWindowSeconds) : deadline
+            var seen = 0
             var hasMic = false
-            var names: [String] = []
+            var rosterItems: [String] = []
+            var fallbackNames: [String] = []
             // (element, inside a people list)
             var queue: [(AXNode, Bool)] = [(window, false)], next = 0
-            while next < queue.count, seen < maxElements, now() < deadline {
+            while next < queue.count, seen < maxElements, now() < windowDeadline {
                 let (e, inRoster) = queue[next]
                 next += 1
                 seen += 1
                 if e.string("AXDOMIdentifier") == AXTeamsMuteButton.domId { hasMic = true }
                 if skipped(e) { continue }
+                if isRosterItem(e) {
+                    if let l = label(e), let name = personName(l),
+                       !rosterItems.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }),
+                       rosterItems.count < maxParticipants {
+                        rosterItems.append(name)
+                    }
+                    continue  // never descend into a roster row's status icons or action buttons
+                }
                 let roster = inRoster || isRoster(e)
-                if inRoster, let l = label(e), let name = personName(l),
-                   !names.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }), names.count < maxParticipants {
-                    names.append(name)
+                let role = e.string("AXRole") ?? ""
+                if inRoster, !nonPersonRoles.contains(role),
+                   let l = label(e), let name = personName(l) {
+                    if !fallbackNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }),
+                       fallbackNames.count < maxParticipants {
+                        fallbackNames.append(name)
+                    }
+                    // Never short-circuit an AXRow: new Teams wraps `calling-roster-item-...` inside AXRow.
+                    if role != "AXRow" { continue }
                 }
                 queue.append(contentsOf: e.children().map { ($0, roster) })
             }
-            if hasMic { return CallWindowInfo(title: title(window.string("AXTitle")), participants: names) }
+            if hasMic {
+                let names = rosterItems.isEmpty ? fallbackNames : rosterItems
+                return CallWindowInfo(title: title(window.string("AXTitle")), participants: names)
+            }
         }
         return nil
     }
@@ -155,6 +201,13 @@ public enum TeamsCallWindow {
 struct AXElementNode: AXNode {
     let element: AXUIElement
     func string(_ attribute: String) -> String? { AXTeamsMuteButton.string(element, attribute) }
+    func strings(_ attribute: String) -> [String] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return [] }
+        if let list = value as? [String] { return list }
+        if let s = value as? String { return s.split(whereSeparator: \.isWhitespace).map(String.init) }
+        return []
+    }
     func children() -> [AXNode] {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
