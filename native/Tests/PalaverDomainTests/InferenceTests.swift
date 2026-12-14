@@ -335,4 +335,22 @@ extension PeopleRoot {
         #expect(entry(m, "SPEAKER_00") == nil)
         #expect(entry(m, "SPEAKER_01") == nil)
     }
+
+    @Test func test_teams_active_speaker_handles_noisy_open_mic_colleague() throws {
+        let r = PeopleRoot(); defer { r.remove() }
+        // SPEAKER_00 [0..100) is Anna (noisy open mic: also highlighted during 55 s of Ben's turn [100..200)).
+        // Round 1 names Anna (SPEAKER_00); Round 2 excludes Anna from Ben's denominator and names SPEAKER_01 as Ben.
+        let m = r.meeting("2026-10-20T10-00-00", [("SPEAKER_00", Self.ANNA, 100), ("SPEAKER_01", Self.BEN, 100)],
+                          start: PeopleRoot.T0, duration: 200, user: false)
+        let lines = [
+            #"{"name":"Anna Huber","start":0.0,"end":155.0}"#,
+            #"{"name":"Ben Weiss","start":102.0,"end":198.0}"#,
+        ].joined(separator: "\n") + "\n"
+        try lines.write(to: m.activeSpeaker, atomically: true, encoding: .utf8)
+
+        #expect(try r.refresh() == 1)
+        #expect(entry(m, "SPEAKER_00")?["name"]?.stringValue == "Anna Huber")
+        #expect(entry(m, "SPEAKER_01")?["name"]?.stringValue == "Ben Weiss")
+        #expect(entry(m, "SPEAKER_01")?["rule"]?.stringValue == "teams")
+    }
 }

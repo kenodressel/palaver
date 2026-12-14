@@ -100,16 +100,33 @@ public enum TeamsCallWindow {
         return nil
     }
 
-    /// A person's name in a label of the people list ("Valerie (Guest)", "Kim, Muted", "Timo Strauß, Organizer"), or
-    /// nil for a control, a heading, the user ("(You)") or text that doesn't look like a name.
+    /// Trailing Teams badge pills appended to participant labels without parentheses (English & German).
+    static let trailingBadges: [String] = [
+        "external", "unfamiliar", "unverified", "organizer", "presenter",
+        "extern", "nicht verifiziert", "organisator", "referent",
+    ]
+
+    /// A person's name in a label of the people list ("Valerie (Guest)", "Kim, Muted", "Timo Strauß, Organizer",
+    /// "Anna Huber External unfamiliar"), or nil for a control, a heading, the user ("(You)") or text that doesn't
+    /// look like a name.
     public static func personName(_ label: String) -> String? {
         var s = label.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        // "(Guest)", "(External)", "(Unverified)", "(Organizer)" go; "(You)" is the user.
-        while let open = s.lastIndex(of: "("), s.hasSuffix(")") {
-            let inner = s[s.index(after: open)..<s.index(before: s.endIndex)].lowercased()
-            if ["you", "me", "du", "ich", "sie"].contains(inner) { return nil }
-            s = String(s[..<open]).trimmingCharacters(in: .whitespaces)
+        // Strip trailing parenthesized tags ("(Guest)", "(External)", "(Unverified)") and bare Teams badge pills
+        // ("External", "unfamiliar", "Unverified", …); "(You)" is the user.
+        while true {
+            if let open = s.lastIndex(of: "("), s.hasSuffix(")") {
+                let inner = s[s.index(after: open)..<s.index(before: s.endIndex)].lowercased()
+                if ["you", "me", "du", "ich", "sie"].contains(inner) { return nil }
+                s = String(s[..<open]).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            let lower = s.lowercased()
+            if let badge = trailingBadges.first(where: { lower.hasSuffix(" " + $0) }) {
+                s = String(s.dropLast(badge.count + 1)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            break
         }
         guard !s.isEmpty, s.count <= 60, !s.contains("..."), !notNames.contains(s.lowercased()) else { return nil }
         guard s.rangeOfCharacter(from: CharacterSet.decimalDigits.union(CharacterSet(charactersIn: ":/@#?!;|\"…<>=+*_"))) == nil

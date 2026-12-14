@@ -150,11 +150,30 @@ public enum Inference {
         return out
     }
 
+    /// Picks the winning Teams name for one voice, ignoring already-assigned people (such as a noisy open-mic
+    /// colleague already matched to another voice) while still requiring the winner to be #1 overall on this voice
+    /// so a split-off fragment of an already-named speaker is never given someone else's name.
+    private static func bestTeamsMatch(byName: PyDict<Double>, totalTalk: Double,
+                                       usedNames: Set<ScalarKey>) -> (name: String, overlap: Double)? {
+        guard totalTalk > 0, !byName.isEmpty else { return nil }
+        let allRanked = Py.stableSorted(Array(byName)) { a, b in a.value > b.value || (a.value == b.value && Py.less(a.key, b.key)) }
+        guard let overallBest = allRanked.first,
+              !usedNames.contains(ScalarKey(Py.casefold(overallBest.key))) else { return nil }
+        let available = allRanked.filter { !usedNames.contains(ScalarKey(Py.casefold($0.key))) }
+        guard let best = available.first else { return nil }
+        let totalMatched = Py.sum(available.map(\.value))
+        guard best.value >= TEAMS_MIN_OVERLAP,
+              totalMatched > 0, best.value / totalMatched >= TEAMS_MIN_SHARE,
+              best.value / totalTalk >= TEAMS_MIN_COVERAGE else { return nil }
+        if available.count > 1, best.value < TEAMS_MARGIN * available[1].value { return nil }
+        return (name: best.key, overlap: best.value)
+    }
+
     /// Matches provisional or final diarization labels to Teams active-speaker spans, resolving against `known`.
     /// Used by both post-meeting inference and the live meeting page.
     public static func matchTeams(turns: [SpeakerTurn], spans: [ActiveSpeakerSpan], talk: PyDict<Double>,
                                   known: [String] = [], ignored: Set<ScalarKey> = [],
-                                  excludeUser: String = "") -> PyDict<String> {
+                                  excludeUser: String = "", alreadyUsed: Set<ScalarKey> = []) -> PyDict<String> {
         let raw = overlapBySpeaker(turns: turns, spans: spans, ignored: ignored, excludeUser: excludeUser)
         guard !raw.isEmpty else { return PyDict() }
         var resolved = PyDict<PyDict<Double>>()
@@ -166,24 +185,23 @@ public enum Inference {
             }
             resolved[label] = next
         }
-        var proposals: [(label: String, name: String, overlap: Double)] = []
-        for label in Py.stableSorted(resolved.keys, by: Py.less) {
-            guard let totalTalk = talk[label], totalTalk > 0, let byName = resolved[label] else { continue }
-            let ranked = Py.stableSorted(Array(byName)) { a, b in a.value > b.value || (a.value == b.value && Py.less(a.key, b.key)) }
-            guard let best = ranked.first else { continue }
-            let totalMatched = Py.sum(ranked.map(\.value))
-            guard best.value >= TEAMS_MIN_OVERLAP,
-                  totalMatched > 0, best.value / totalMatched >= TEAMS_MIN_SHARE,
-                  best.value / totalTalk >= TEAMS_MIN_COVERAGE else { continue }
-            if ranked.count > 1, best.value < TEAMS_MARGIN * ranked[1].value { continue }
-            proposals.append((label: label, name: best.key, overlap: best.value))
-        }
         var out = PyDict<String>()
-        var used = Set<ScalarKey>()
-        for p in proposals.sorted(by: { $0.overlap > $1.overlap || ($0.overlap == $1.overlap && Py.less($0.label, $1.label)) }) {
-            if used.insert(ScalarKey(Py.casefold(p.name))).inserted {
-                out[p.label] = p.name
+        var used = alreadyUsed
+        for _ in 0..<ROUNDS {
+            var proposals: [(label: String, name: String, overlap: Double)] = []
+            for label in Py.stableSorted(resolved.keys, by: Py.less) where out[label] == nil {
+                guard let totalTalk = talk[label], let byName = resolved[label],
+                      let hit = bestTeamsMatch(byName: byName, totalTalk: totalTalk, usedNames: used) else { continue }
+                proposals.append((label: label, name: hit.name, overlap: hit.overlap))
             }
+            var added = false
+            for p in proposals.sorted(by: { $0.overlap > $1.overlap || ($0.overlap == $1.overlap && Py.less($0.label, $1.label)) }) {
+                if used.insert(ScalarKey(Py.casefold(p.name))).inserted {
+                    out[p.label] = p.name
+                    added = true
+                }
+            }
+            if !added { break }
         }
         return out
     }
@@ -330,18 +348,13 @@ public enum Inference {
             // Teams active-speaker highlights: match each diarized voice to the person Teams highlighted during its turns.
             for m in meetings where !m.activeSpeaker.isEmpty {
                 let names = named(m)
+                let usedNames = Set(names.values.map { ScalarKey(Py.casefold($0)) })
                 var proposals: [(label: String, name: String, overlap: Double, totalTalk: Double)] = []
                 for label in Py.stableSorted(m.activeSpeaker.keys, by: Py.less)
                 where names[label] == nil && !m.blocked.contains(ScalarKey(label)) {
-                    guard let totalTalk = m.talk[label], totalTalk > 0, let byName = m.activeSpeaker[label] else { continue }
-                    let ranked = Py.stableSorted(Array(byName)) { a, b in a.value > b.value || (a.value == b.value && Py.less(a.key, b.key)) }
-                    guard let best = ranked.first else { continue }
-                    let totalMatched = Py.sum(ranked.map(\.value))
-                    guard best.value >= TEAMS_MIN_OVERLAP,
-                          totalMatched > 0, best.value / totalMatched >= TEAMS_MIN_SHARE,
-                          best.value / totalTalk >= TEAMS_MIN_COVERAGE else { continue }
-                    if ranked.count > 1, best.value < TEAMS_MARGIN * ranked[1].value { continue }
-                    proposals.append((label: label, name: best.key, overlap: best.value, totalTalk: totalTalk))
+                    guard let totalTalk = m.talk[label], let byName = m.activeSpeaker[label],
+                          let hit = bestTeamsMatch(byName: byName, totalTalk: totalTalk, usedNames: usedNames) else { continue }
+                    proposals.append((label: label, name: hit.name, overlap: hit.overlap, totalTalk: totalTalk))
                 }
                 for p in proposals.sorted(by: { $0.overlap > $1.overlap || ($0.overlap == $1.overlap && Py.less($0.label, $1.label)) }) {
                     let pct = Int((p.overlap / p.totalTalk * 100).rounded())

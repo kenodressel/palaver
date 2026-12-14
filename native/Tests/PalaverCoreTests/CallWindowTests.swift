@@ -101,6 +101,9 @@ private final class Said: @unchecked Sendable {
     @Test func names() {
         #expect(TeamsCallWindow.personName("Timo Strauß, Organizer") == "Timo Strauß")
         #expect(TeamsCallWindow.personName("Valerie (Guest) (Unverified)") == "Valerie")
+        #expect(TeamsCallWindow.personName("Anna Huber External unfamiliar") == "Anna Huber")
+        #expect(TeamsCallWindow.personName("Ben Weiss External, Context menu is available") == "Ben Weiss")
+        #expect(TeamsCallWindow.personName("Carla Lang Extern Nicht verifiziert") == "Carla Lang")
         #expect(TeamsCallWindow.personName("Anna (You)") == nil)
         #expect(TeamsCallWindow.personName("Mute all") == nil)
         #expect(TeamsCallWindow.personName("In this meeting (3)") == nil)

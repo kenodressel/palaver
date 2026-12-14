@@ -39,14 +39,15 @@ public enum LivePage {
         let given = Speakers.loadLiveNames(paths)
         let named = given.isEmpty ? PyDict<String>() : try Speakers.matchLiveNames(
             PyDict(try voices.map { ($0.0, try vector($0.1)) }), given)
-        let liveActive = ActiveSpeakerWatcher.loadLive(history: paths.activeSpeaker, nowFile: paths.activeSpeakerNow)
-        let teamsNamed = liveActive.spans.isEmpty ? PyDict<String>() : Inference.matchTeams(
-            turns: turns, spans: liveActive.spans, talk: talk, known: knownNames, excludeUser: userName)
         var names = PyDict<String>()
         for (label, hit) in recognized { names[label] = hit.0 }
         for (label, name) in named { names[label] = name }
-        // Never assign a Teams-inferred name that is already taken by a manual or voice-recognized speaker.
+        // Never assign a Teams-inferred name that is already taken by a manual or voice-recognized speaker,
+        // and ignore already-assigned speakers' background-noise highlights when matching remaining lanes.
         var usedNames = Set(names.values.map { ScalarKey(Py.casefold($0)) })
+        let liveActive = ActiveSpeakerWatcher.loadLive(history: paths.activeSpeaker, nowFile: paths.activeSpeakerNow)
+        let teamsNamed = liveActive.spans.isEmpty ? PyDict<String>() : Inference.matchTeams(
+            turns: turns, spans: liveActive.spans, talk: talk, known: knownNames, excludeUser: userName, alreadyUsed: usedNames)
         var appliedTeams = PyDict<String>()
         for (label, name) in teamsNamed where names[label] == nil {
             if usedNames.insert(ScalarKey(Py.casefold(name))).inserted {
