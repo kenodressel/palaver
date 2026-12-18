@@ -129,11 +129,13 @@ func fakeLiveWorker(_ folder: URL) throws -> Foundation.Process {
         // SPEAKER_00 talked 11 s, SPEAKER_01 only 2 s: too little to ask for a name
         #expect(m["people"] == .array([]) && m["unnamed"] == .int(1))
         #expect(m["has_notes"] == .bool(true) && m["notes_stale"] == .bool(false) && m["title_from"] == .string("notes"))
+        #expect(m["summary"] == .string("Speaker 1 ran the debrief."))  // never the raw label
 
         try f.name("SPEAKER_00", "Rico")
         try touch(paths.speakers, 2_000_000_000)
         m = try #require(f.list().first)  // file times changed: not the cached entry
         #expect(m["people"] == .strings(["Rico"]) && m["unnamed"] == .int(0))
+        #expect(m["summary"] == .string("Rico ran the debrief."))
 
         var transcript = try read(paths.transcriptJson).arrayValue!
         var line = PyDict<JSONValue>(transcript[1])!

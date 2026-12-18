@@ -2,22 +2,35 @@
 
 // A meeting's tabs, in order. The keys go into history entries and links: "notes" stays the generated
 // notes (shown as Summary), so older entries still open them; "mine" is the user's own notes (#44).
-export const TAB_LABELS = { notes: "Summary", mine: "My notes", transcript: "Transcript", coach: "Coach", ask: "Ask" };
-// The coach once there is a transcript, and while it records (from what is transcribed so far). ``ask``: while it
-// records in a narrow window, the live assistant has a tab of its own (a wide one has it beside the meeting).
+// "timeline": who spoke when, the speakers to name and the summary's chapters.
+export const TAB_LABELS = { notes: "Summary", timeline: "Timeline", transcript: "Transcript", mine: "My notes", coach: "Coach",
+  ask: "Ask" };
+// The timeline once there are lines; the coach once there is a transcript, and while it records (from what is
+// transcribed so far). ``ask``: while it records in a narrow window, the live assistant has a tab of its own (a wide
+// one has it beside the meeting).
 export const meetingTabs = (m, { ask = false } = {}) =>
-  ["notes", "mine", "transcript", ...(m.status === "ready" || m.status === "recording" ? ["coach"] : []),
-    ...(ask ? ["ask"] : [])];
+  ["notes", ...(m.status === "ready" || (m.transcript || []).length ? ["timeline"] : []), "transcript", "mine",
+    ...(m.status === "ready" || m.status === "recording" ? ["coach"] : []), ...(ask ? ["ask"] : [])];
 
 // The tab a meeting opens on: the one ``asked`` for (history, a link) when it has it; the transcript at a time
-// to play and while it records; the coach when the coach was open (``current``); else the summary, or my
-// notes when there is no summary but notes of mine.
-export function meetingTab(m, { asked = null, at = null, current = null } = {}) {
+// to play and while it records; else the summary, or my notes when there is no summary but notes of mine. The tab
+// of the meeting before is not carried over: another meeting starts on its own first tab.
+export function meetingTab(m, { asked = null, at = null } = {}) {
   const tabs = meetingTabs(m);
   if (asked && tabs.includes(asked)) return asked;
   if (at != null || m.live || m.status === "recording") return "transcript";
-  if (current === "coach" && tabs.includes("coach")) return "coach";
   return !m.notes && m.my_notes_revision ? "mine" : "notes";
+}
+
+// The summary's chapters: its sections that say when they began (notes written since chapters came), in time order,
+// each up to the next one's start or the meeting's end. Sections without a start, or past the end, are none.
+export function chaptersOf(m) {
+  const end = m.duration || Math.max(0, ...(m.transcript || []).map((t) => t.end));
+  const timed = (m.notes?.sections || []).filter((s) => Number.isFinite(s.start) && s.start >= 0 && (!end || s.start < end))
+    .sort((a, b) => a.start - b.start)
+    .filter((s, i, all) => i === 0 || s.start > all[i - 1].start);
+  return timed.map((s, i) => ({ heading: s.heading, start: s.start, end: timed[i + 1]?.start ?? end,
+    points: s.points || [] }));
 }
 
 // What can be done with a meeting, from its JSON alone: the toolbar, the ⋯
@@ -755,7 +768,7 @@ export function tokensText(n) {
 // set up can't be picked, and its label says what is missing.
 export function transcriberOptions(tr) {
   return [
-    { value: "local", label: "On this Mac · Parakeet", disabled: false },
+    { value: "local", label: "On this Mac · Cohere Transcribe (live: Parakeet)", disabled: false },
     ...tr.providers.map((p) => ({
       value: p.id,
       label: `${p.label}${p.model ? ` · ${p.model}` : ""}${p.ready ? "" : ` (${lowerFirst(p.problem)} first)`}`,
@@ -2105,9 +2118,16 @@ export function inferredText(inferred) {
 // Settings' panes, in the list's order (#/settings/<id>); Help is in General.
 export const SETTINGS_PANES = [
   ["general", "General"], ["recording", "Recording"], ["calendar", "Calendar"], ["notifications", "Notifications"],
-  ["transcription", "Transcription"], ["language-model", "Language Model"], ["templates", "Note Templates"],
-  ["follow-ups", "Follow-ups"], ["search", "Search"],
+  ["transcription", "Transcription"], ["language-model", "Language Model"], ["follow-ups", "Follow-ups"], ["search", "Search"],
   ["storage", "Storage"], ["memory", "Memory"], ["mcp", "Claude Access"], ["notion", "Notion"], ["update", "Updates"],
+];
+// The panes in groups, as the list shows them under their headings.
+export const SETTINGS_GROUPS = [
+  ["Palaver", ["general", "recording", "calendar", "notifications"]],
+  ["Transcripts & notes", ["transcription", "language-model", "follow-ups", "search"]],
+  ["Privacy & storage", ["storage", "memory"]],
+  ["Connections", ["mcp", "notion"]],
+  ["App", ["update"]],
 ];
 // What each pane is found by in the palette, besides its name: the settings in it.
 const PANE_WORDS = {
@@ -2115,10 +2135,8 @@ const PANE_WORDS = {
   recording: ["teams", "slack", "huddle", "automatic", "realtime", "live", "coach", "nudge", "monologue", "process"],
   calendar: ["events", "invitees", "microsoft", "365", "outlook", "google", "exchange"],
   notifications: ["notification", "alerts", "banner", "system"],
-  transcription: ["parakeet", "soniox", "cloud", "speech", "service", "key"],
+  transcription: ["parakeet", "cohere", "soniox", "cloud", "speech", "service", "key"],
   "language-model": ["notes", "llm", "gemma", "anthropic", "claude", "openai", "provider", "api", "key", "cloud", "model"],
-  templates: ["notes", "template", "sections", "interview", "1:1", "one-on-one", "stand-up", "standup", "workshop",
-    "customer", "sales"],
   "follow-ups": ["todoist", "tasks", "to-do", "todo", "next steps", "recap", "email", "mail", "token"],
   search: ["meaning", "semantic", "index"],
   storage: ["disk", "space", "audio", "delete", "models", "size", "gb", "free"],
@@ -2135,7 +2153,8 @@ export function settingsEntries() {
 }
 
 // Links from before the panes name a section of the one long page.
-const PANE_OF = { live: "recording", coach: "recording", help: "general", updates: "update", setup: "general" };
+const PANE_OF = { live: "recording", coach: "recording", help: "general", updates: "update", setup: "general",
+  templates: "language-model" };
 
 // The pane to show for ``asked`` (a pane, an older section name, or nothing).
 export function settingsPane(asked) {

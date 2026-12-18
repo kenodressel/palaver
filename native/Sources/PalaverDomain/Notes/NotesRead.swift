@@ -172,4 +172,17 @@ public enum Notes {
         }
         return sub(value)
     }
+
+    /// A text shown outside the meeting's page (the list, Today, search, MCP): the labels of `names` replaced, every
+    /// other label shown as the page shows an unnamed voice ("SPEAKER_00" is "Speaker 1").
+    public static func shown(_ value: JSONValue, _ names: PyDict<String>) -> JSONValue {
+        guard case .string = value else { return value }
+        let named = withNames(value, names)
+        guard case .string(let text) = named else { return named }
+        return .string(speakerLabel.sub(in: text) { m in
+            let label = m.group(0) ?? ""
+            guard let n = Int(label.split(separator: "_").last ?? "") else { return label }
+            return "Speaker \(n + 1)"
+        })
+    }
 }

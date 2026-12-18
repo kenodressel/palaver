@@ -92,7 +92,6 @@ extension Router {
         addSeriesRoutes(r, app: app)
         addPeopleRoutes(r, app: app)
         addModelRoutes(r, app: app)
-        addNoteTemplateRoutes(r, app: app)
         addNextQuestionRoutes(r, app: app)
         addLiveAssistantRoutes(r, app: app)
         addAskMeetingsRoutes(r, app: app)

@@ -14,7 +14,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .conftest import _serve  # noqa: E402
-from .helpers import expect_toast, goto, open_meeting, reload  # noqa: E402
+from .helpers import expect_toast, goto, menu_item, open_meeting, reload, share  # noqa: E402
 from .recordings import A, USER  # noqa: E402
 from .stores import RecordingPaths, attendee, load_notes, read_settings, save_notes  # noqa: E402
 
@@ -106,9 +106,8 @@ def _keychain(served) -> dict:
 def test_draft_recap_email_hands_a_draft_to_the_mail_app(page, services):
     served, _ = services
     open_meeting(page, served, A)
-    button = page.locator("#follow-ups").get_by_role("button", name="Draft Recap Email")
-    expect(button).to_have_attribute("title", "A draft to Anna, Carla, written from the notes, in your mail app. Palaver sends nothing.")
-    button.click()
+    share(page).click()
+    menu_item(page, "Draft Recap Email").click()
     expect_toast(page, "The recap is open as a draft in your mail app.")
     assert len(served.opened) == 1 and served.opened[0].endswith(".eml")
     eml = open(served.opened[0], encoding="utf-8", newline="").read()  # CRLF as written
@@ -120,16 +119,19 @@ def test_my_next_steps_go_to_todoist_once_then_the_others_on_request(page, servi
     served, stub = services
     (served._fake.folder / "keychain.json").write_text(json.dumps({"TODOIST_TOKEN": TOKEN}))
     open_meeting(page, served, A)
-    row = page.locator("#follow-ups")
-    row.get_by_role("button", name="Add my next steps to Todoist").click()
+    share(page).click()
+    menu_item(page, "Add my next steps to Todoist").click()
     expect_toast(page, "1 next step added to Todoist")
-    expect(row.get_by_role("button", name="Added to Todoist ✓")).to_be_disabled()
+    share(page).click()
+    expect(menu_item(page, "Added to Todoist ✓")).to_be_disabled()
     assert stub.tasks() == [{"content": "Send the deploy notes by Friday", "due_date": "2026-10-30",
                              "description": "From the meeting “Team standup, 2026-10-27” (Palaver)"}]
     assert all(auth == f"Bearer {TOKEN}" for *_, auth in stub.got)
-    row.get_by_role("checkbox", name="Include others' next steps").check()
-    row.get_by_role("button", name="Add 1 new next step to Todoist").click()
-    expect(row.get_by_role("button", name="Added to Todoist ✓")).to_be_disabled()
+    menu_item(page, "Include Others' Next Steps").click()  # the menu comes back with them
+    menu_item(page, "Add 1 new next step to Todoist").click()
+    expect_toast(page, "1 next step added to Todoist")
+    share(page).click()
+    expect(menu_item(page, "Added to Todoist ✓")).to_be_disabled()
     assert stub.tasks()[1]["content"] == "Carla: Review the pelican deploy"
     record = json.loads((RecordingPaths(served.root / A).folder / "follow-ups.json").read_text())
     assert len(record["todoist"]) == 2 and TOKEN not in json.dumps(record)
@@ -140,10 +142,10 @@ def test_a_meeting_kept_on_this_mac_sends_no_tasks(page, services):
     (served._fake.folder / "keychain.json").write_text(json.dumps({"TODOIST_TOKEN": TOKEN}))
     (served.root / A / "local_only.json").write_text('{"since": "2026-10-27T09:30:00+01:00"}')
     open_meeting(page, served, A)
-    row = page.locator("#follow-ups")
-    expect(row.get_by_role("button", name="Add my next steps to Todoist")).to_be_disabled()
-    expect(row).to_contain_text("Kept on this Mac: next steps don't go to Todoist or Notion.")
-    expect(row.get_by_role("button", name="Draft Recap Email")).to_be_enabled()  # nothing leaves until it is sent
+    share(page).click()
+    expect(menu_item(page, "Kept on this Mac: next steps stay here")).to_be_disabled()
+    expect(menu_item(page, "Add my next steps to Todoist")).to_have_count(0)
+    expect(menu_item(page, "Draft Recap Email")).to_be_enabled()  # nothing leaves until it is sent
     assert stub.got == []
 
 

@@ -280,7 +280,9 @@ public enum Exchange {
                 return .object([("text", try get(p, "text", .string(""), "a point")),
                                 ("details", .array(details.truthy ? try items(details, "details") : []))])
             }
-            return .object([("heading", try get(s, "heading", .string(""), "a section")), ("points", .array(points))])
+            var section: [(String, JSONValue)] = [("heading", try get(s, "heading", .string(""), "a section"))]
+            if case .int(let start)? = s["start"] { section.append(("start", .int(start))) }
+            return .object(section + [("points", .array(points))])
         })
         out["next_steps"] = .array(try items(current["next_steps"] ?? .array([]), "next_steps").compactMap { s in
             if try get(s, "mine", .null, "a next step").truthy { return nil }

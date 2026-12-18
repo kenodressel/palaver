@@ -24,11 +24,10 @@ def test_the_menu_has_the_meetings_actions_in_order(page, shared_server):
     open_meeting(page, shared_server, A)
     more(page).click()
     menu = page.locator(".menu")
-    expect(menu.get_by_role("menuitem")).to_have_count(15)
+    expect(menu.get_by_role("menuitem")).to_have_count(13)  # Export, Markdown and Notion are under Share
     labels = menu.locator(".menu-label").all_text_contents()
-    assert labels == ["Rename…", "Change Event…", "Join with Previous", "Join with Next", "Split At…",
-                      "Recognize Speakers Again…", "Review Again",
-                      "Export…", "Save as Markdown", "Keep on This Mac", "Speakers Can't Be Separated", "Add to Series…",
+    assert labels == ["Rename…", "Change Event…", "Add to Series…", "Join with Previous", "Join with Next", "Split At…",
+                      "Recognize Speakers Again…", "Speakers Can't Be Separated", "Keep on This Mac", "Review Again",
                       "Report a Problem with This Meeting…", "Delete Audio…", "Move to Trash"]
     expect(menu_item(page, "Join with Previous")).to_be_disabled()  # no recording right before it
     expect(menu_item(page, "Review Again")).to_be_disabled()  # not reviewed yet
@@ -81,7 +80,7 @@ def test_trash_with_cmd_backspace_and_undo_with_cmd_z(page, app_server):
     assert B not in app_server.meeting_ids()
     unfocus(page)
     cmd(page, "z")
-    expect(toast(page).locator(".toast-text")).to_have_text("Undone")
+    expect(toast(page).locator(".toast-text")).to_have_text(re.compile(r"^Undone\b"))
     expect(heading(page)).to_have_text("Design review")
     assert list_ids(page) == ALL
 
@@ -99,7 +98,7 @@ def test_trash_from_the_lists_right_click_and_undo(page, app_server):
 
 
 def test_cmd_backspace_in_a_name_field_does_not_trash(page, app_server):
-    open_meeting(page, app_server, A)
+    open_meeting(page, app_server, A, tab="Timeline")
     field = page.get_by_label("Name for Speaker 2")
     field.fill("Bo")
     cmd(page, "Backspace")
@@ -179,7 +178,7 @@ def test_a_live_meetings_menu_stays_open_while_its_transcript_follows(page, app_
     # Near its end the page follows the live text as it comes; that scroll closed an open menu.
     paths = RecordingPaths(app_server.root / LIVE)
     write_stream(paths)
-    page.set_viewport_size({"width": 1280, "height": 820})  # a little lower than the page
+    page.set_viewport_size({"width": 1280, "height": 640})  # a little lower than the page
     goto(page, app_server, f"#/{LIVE}")
     tail = page.locator("#main .stream-tail")
     expect(tail).to_contain_text("und dann noch")
@@ -222,12 +221,10 @@ def test_review_again_and_undo(page, app_server):
     expect(page.locator("#main .review-bar")).to_be_visible()
     expect(page.locator("#main .review h1")).to_have_text("Design review")
     expect_toast(page, "“Design review” is back in the review")
-    count = page.locator('.views [data-view="today"] .nav-count')  # the meetings that need you
-    expect(count).to_have_text("3")
+    assert not app_server.api(f"/api/meetings/{B}")["reviewed"]
     undo_in_toast(page)
     expect(heading(page)).to_have_text("Design review")
     expect(page.locator("#main .pill.reviewed")).to_have_text("✓ Reviewed")
-    expect(count).to_have_text("2")
 
 
 def test_split_at_opens_the_cut_bar(page, shared_server):
@@ -292,7 +289,7 @@ def test_a_meeting_whose_transcription_failed_can_be_transcribed_again(page, app
     expect(notice).to_contain_text("This meeting was not transcribed (Unable to reach MTLCompilerService)")
     expect(list_item(page, A)).to_contain_text("Not transcribed")
     more(page).click()
-    expect(page.locator(".menu .menu-label").first).to_have_text("Transcribe Again")
+    expect(menu_item(page, "Transcribe Again")).to_be_enabled()
     page.keyboard.press("Escape")
     notice.get_by_role("button", name="Transcribe Again").click()
     expect_toast(page, "Transcribing “Team standup”. Notes follow once it is done.")
@@ -352,14 +349,14 @@ def _in_review(page, at: str, title: str) -> None:
     expect(page.locator("#main .review h1")).to_have_text(title)
 
 
-def test_review_has_the_meetings_menu_beside_skip(page, shared_server):
+def test_review_has_the_meetings_menu_in_its_bar(page, shared_server):
     goto(page, shared_server, "#/review")
     _in_review(page, "Review · 1 of 3", "Design review, part two")
     bar = page.locator("#main .review-bar")
-    expect(bar.locator("button")).to_have_text(["", "Skip", "Done, next →"])  # ⋯ first, then Skip
+    expect(bar.locator("button")).to_have_text(["Open meeting", ""])  # Skip and Looks good are the sheet's
     more(page).click()
     labels = page.locator(".menu .menu-label").all_text_contents()
-    assert labels[:5] == ["Rename…", "Change Event…", "Join with Previous", "Join with Next", "Split At…"]
+    assert labels[:6] == ["Rename…", "Change Event…", "Add to Series…", "Join with Previous", "Join with Next", "Split At…"]
     assert labels[-1] == "Move to Trash"
     page.keyboard.press("Escape")
 
@@ -399,9 +396,11 @@ def test_trash_in_review_moves_on_and_undo_comes_back(page, app_server):
     _in_review(page, "Review · 1 of 3", "Design review, part two")
 
 
-def test_split_in_review_opens_the_cut_bar_there(page, app_server):
+def test_split_in_review_opens_the_cut_bar_on_the_meeting(page, app_server):
+    """Review's sheet has no transcript: Split At… goes to the meeting's, with the cut bar open."""
     goto(page, app_server, "#/review")
     _in_review(page, "Review · 1 of 3", "Design review, part two")
     run_from_menu(page, "More actions", "Split At…")
-    expect(page.locator("#main .review .cut-bar")).to_be_visible()
-    assert hash_of(page) == "#/review"
+    expect(page.locator("#main .cut-bar")).to_be_visible()
+    expect(page.get_by_role("tab", name="Transcript")).to_have_attribute("aria-selected", "true")
+    assert hash_of(page) == f"#/{C}"

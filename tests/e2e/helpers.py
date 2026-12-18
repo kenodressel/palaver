@@ -75,16 +75,31 @@ def expect_toast(page: Page, text: str | re.Pattern) -> Locator:
 
 def undo_in_toast(page: Page) -> None:
     toast(page).get_by_role("button", name="Undo").click()
-    expect(toast(page).locator(".toast-text")).to_have_text("Undone")
+    expect(toast(page).locator(".toast-text")).to_have_text(re.compile(r"^Undone\b"))  # "Undone: …" says what
 
 
 def menu_item(page: Page, name: str) -> Locator:
     return page.locator(".menu").get_by_role("menuitem", name=name)
 
 
+def on_tab(page: Page, name: str) -> None:
+    """The meeting's tab ``name`` shown, when the page has tabs and another one is shown (Review has none)."""
+    tab = page.locator("#main").get_by_role("tab", name=name, exact=True)
+    if tab.count() and tab.get_attribute("aria-selected") != "true":
+        tab.click()
+        expect(tab).to_have_attribute("aria-selected", "true")
+
+
 def more(page: Page, label: str = "More actions") -> Locator:
-    """A ⋯ button, by its label ("More actions", "Actions for Speaker 2", …)."""
+    """A ⋯ button, by its label ("More actions", "Actions for Speaker 2", …): a speaker's is on the Timeline."""
+    if label.startswith("Actions for "):
+        on_tab(page, "Timeline")
     return page.locator("#main").get_by_role("button", name=label, exact=True)
+
+
+def share(page: Page) -> Locator:
+    """Share ▾ in the meeting's toolbar: the recap, the next steps, Export, Markdown and Notion."""
+    return page.locator("#main .toolbar").get_by_role("button", name="Share", exact=True)
 
 
 def run_from_menu(page: Page, label: str, item: str) -> None:
@@ -93,10 +108,14 @@ def run_from_menu(page: Page, label: str, item: str) -> None:
 
 
 def lane(page: Page, label: str) -> Locator:
+    """A speaker's lane, on the Timeline (shown first when the page has tabs)."""
+    on_tab(page, "Timeline")
     return page.locator(f'#main .lane-group[data-label="{label}"]')
 
 
 def line(page: Page, start: float) -> Locator:
+    """A transcript line, on the Transcript (shown first when the page has tabs)."""
+    on_tab(page, "Transcript")
     return page.locator(f'#main .turn[data-start="{start:g}"]')
 
 
@@ -119,6 +138,7 @@ def about_line(page: Page, kind: str) -> Locator:
 
 def speakers_in_transcript(page: Page) -> list[str]:
     """Who said each line, as the transcript shows it (the name is on a speaker's first line)."""
+    on_tab(page, "Transcript")
     return page.locator("#main .transcript .turn").evaluate_all("""rows => {
       let who = null;
       return rows.map((r) => (who = r.querySelector('.speaker')?.firstChild?.textContent ?? who));

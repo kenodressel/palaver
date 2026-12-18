@@ -151,6 +151,7 @@ public enum JSONSchemaCheck {
             "summary": TEXT,
             "sections": list(obj([
                 "heading": str(1000),
+                "start": SECONDS,
                 "points": list(obj(["text": TEXT, "details": list(TEXT, 200)], ["text"]), 500),
             ], ["heading", "points"]), 200),
             "next_steps": list(obj(["owner": str(500), "task": TEXT], ["task"]), 500),

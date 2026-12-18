@@ -32,12 +32,9 @@ def test_every_page_loads_without_errors(page, shared_server, where, title):
 
 
 def test_the_review_loads(page, shared_server):
-    goto(page, shared_server)
-    expect(page.locator('.views [data-view="today"] .nav-count')).to_have_text("3")
-    page.get_by_role("button", name="Review all in order").click()
-    expect(page.locator("#main .review-bar")).to_contain_text("Review · 1 of 3")
+    goto(page, shared_server, "#/review")  # all unreviewed meetings, newest first
     expect(page.locator("#main .review h1")).to_have_text("Design review, part two")
-    page.get_by_role("button", name="Skip").click()
+    page.get_by_role("button", name="Skip meeting").click()
     expect(page.locator("#main .review-bar")).to_contain_text("Review · 2 of 3")
 
 
@@ -291,7 +288,7 @@ def test_settings_say_how_palaver_updates_and_uninstalling_asks_first(page, app_
     section.get_by_role("button", name="Uninstall Palaver…").click()
     box = page.get_by_role("dialog", name="Uninstall Palaver?")
     expect(box.get_by_role("checkbox", name=re.compile("Also delete my recordings"))).not_to_be_checked()
-    expect(box.get_by_role("button", name="Uninstall")).to_be_focused()
+    expect(box.get_by_role("button", name="Cancel")).to_be_focused()  # Return does not uninstall
     box.get_by_role("button", name="Cancel").click()
     expect(box).to_have_count(0)
 

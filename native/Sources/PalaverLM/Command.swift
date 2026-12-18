@@ -260,8 +260,7 @@ public enum NotesRun {
                     utterances, userName: ctx.userName, start: start, event: event,
                     myNotes: MyNotes.promptText(paths.folder), shared: SharedMic.display(paths),
                     mic: SharedMic.micDisplay(paths), title: Titles.load(paths) ?? "",
-                    glossary: Glossary.current(stores: ctx.stores),
-                    template: NoteTemplates.pick(paths, event: .known(event), stores: ctx.stores).template) {
+                    glossary: Glossary.current(stores: ctx.stores)) {  // one kind of notes: templates are gone
                     try await engine.run($0, schema: $1, parse: NotesAnswer.parse)
                 }
             }

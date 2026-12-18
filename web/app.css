@@ -309,6 +309,8 @@ select.filter::picker-icon { display: none; }
 
 .main { grid-area: main; overflow-y: auto; min-width: 0; outline: none; }
 
+.empty .btn { margin-top: 8px; }
+.live-now-when { margin: 2px 0 0; }
 .empty, .notice {
   max-width: 40rem;
   margin: 18vh auto 0;
@@ -342,6 +344,17 @@ h1 {
 .when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--ink-2);
   font-variant-numeric: tabular-nums; }
 .when .sep { color: var(--ink-3); }
+/* The event, the projects and who spoke: in the meta line, each changed by a click on it. */
+.when .event-link, .when .project-row { display: inline-flex; margin: 0; }
+.when .project-input { width: 96px; border-width: 1px; }
+.speaker-stack { display: inline-flex; align-items: center; gap: 8px; padding: 2px 10px 2px 2px; border: 0; border-radius: 999px;
+  background: none; color: var(--ink-2); font: inherit; font-size: 14px; cursor: pointer; }
+.speaker-stack:hover { background: var(--hover); color: var(--ink); }
+.speaker-stack .stack { display: inline-flex; }
+.stack-dot { display: inline-flex; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper); }
+.stack-dot + .stack-dot { margin-left: -6px; }
+.stack-dot .avatar { width: 24px; height: 24px; font-size: 10px; }
+.stack-dot .avatar.unknown { font-size: 12px; }
 .when .from { font-size: 13px; }
 /* A meeting from before Palaver (#4): quiet, its link to the source like the text around it. */
 .when a.imported-mark { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
@@ -380,7 +393,8 @@ h1 {
   font-weight: 600; }
 .coach-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-2); font-size: 13px; }
 .coach-status { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
-.coach-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.coach-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.coach-label { color: var(--ink-3); font-size: 13px; }
 .coach-actions .btn { min-height: 36px; font-weight: 600; }
 /* The line: one row; the share's sentence is the meter's tooltip. */
 .meeting.live:not(.side) .coach-status { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
@@ -673,7 +687,13 @@ span.moment { color: var(--ink-2); text-decoration: none; }
 
 /* Tabs */
 
-.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+/* The tabs stay at the top while the page scrolls; what belongs to the tab shown sits at their end. */
+.tabs-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  margin: 20px 0 0; padding: 10px 0; background: var(--paper); }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.tabs-end .live-badge { font-size: 12px; }
+.stop-btn { display: inline-flex; align-items: center; gap: 6px; }
 .tab {
   padding: 8px 20px;
   border: 0;
@@ -687,6 +707,31 @@ span.moment { color: var(--ink-2); text-decoration: none; }
 .tab[aria-selected="true"] { background: var(--ink); color: var(--paper); }
 /* Summary's ✦: the language model wrote it (as on Write notes). Quiet. */
 .tab-ai { margin-left: 6px; color: var(--ink-3); font-size: 11px; font-weight: 400; }
+/* The Timeline: chapters over the speakers' lanes, the invitees without one, the chapters' list. */
+.timeline .ribbon { margin-top: 12px; }
+.chapter-lane { min-height: 36px; }
+.chapter-lane-label { color: var(--ink-3); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.chapter-track { position: relative; height: 26px; }
+.chapter-seg { position: absolute; top: 0; bottom: 0; overflow: hidden; padding: 0 8px; border: 0;
+  border-left: 2px solid var(--surface); border-radius: 6px; background: var(--selected); color: var(--you-ink);
+  font: inherit; font-size: 12px; font-weight: 700; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.chapter-seg:hover { background: var(--you); color: var(--on-color); }
+.people-row-label { color: var(--ink-3); font-size: 13px; }
+.chapters { margin-top: 28px; }
+.chapters h2 { margin: 0 0 8px; }
+.chapter { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 12px;
+  border-radius: 14px; }
+.chapter:hover { background: var(--surface); }
+.chapter-title { font-weight: 700; }
+.chapter-gist { margin: 2px 0 0; color: var(--ink-2); }
+.chapters-hint { margin-top: 20px; }
+/* "▶ 7:02": plays from there. */
+.time-chip { display: inline-flex; align-items: center; justify-self: start; margin-left: 8px; padding: 2px 8px; border: 0;
+  border-radius: 999px; background: var(--hover); color: var(--you-ink); font: inherit; font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums; vertical-align: 3px; cursor: pointer; }
+.chapter .time-chip { margin-left: 0; }
+.time-chip:hover { background: var(--you); color: var(--on-color); }
+.time-chip.static { cursor: default; background: none; color: var(--ink-3); }
 .tab[aria-selected="true"] .tab-ai { color: inherit; opacity: 0.6; }
 
 /* Notes read like a document. */
@@ -703,9 +748,6 @@ span.moment { color: var(--ink-2); text-decoration: none; }
 .note-card ul { padding-left: 1.1em; }
 .note-card .decision { font: inherit; }  /* as the next steps beside it */
 /* Follow-ups (#18): the recap draft and the next steps out, quiet buttons under the cards. */
-.follow-ups { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
-.follow-ups .meta { font-size: 13px; }
-.follow-ups-others { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .note-card li + li { margin-top: 6px; }
 .notes ul { margin: 0; padding-left: 1.2em; }
 .notes li { margin: 4px 0; }
@@ -729,8 +771,6 @@ span.moment { color: var(--ink-2); text-decoration: none; }
 .need-q .person-token { margin: 0 0 0 4px; }
 .notes-empty { padding: 28px 0; font: 15px/1.5 var(--sans); color: var(--ink-2); }
 /* The note template (#13): a quiet picker above the notes, and the question for the series beside it. */
-.template-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; font-size: 13px; }
-.template-row + .summary, .template-row + .stale { margin-top: 0; }
 .template-ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-2); }
 .template-instructions { white-space: pre-wrap; }
 .template-text { font: inherit; resize: vertical; }
@@ -1247,6 +1287,9 @@ button.series-chip:hover .link-title { text-decoration: underline; }
 /* Settings as panes beside a list, like the Mac's System Settings. */
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
 .settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-group { margin: 14px 12px 4px; color: var(--ink-3); font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; }
+.settings-nav-group:first-child { margin-top: 0; }
 .settings-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;
   border-radius: 10px; color: var(--ink); font-weight: 600; text-decoration: none; }
 .settings-nav-item:hover { background: var(--hover); }
@@ -1972,6 +2015,7 @@ button.variant.drop:hover .x, button.variant.drop:focus-visible .x { color: var(
 /* The next meeting: dark, like a ticket. */
 .next-meeting { padding: 16px 20px 20px; border-radius: var(--card); background: var(--ink); color: var(--paper); }
 .next-meeting.quiet { background: var(--surface); color: var(--ink); }
+.next-meeting[hidden] { display: none; }
 .next-when { margin: 0; color: color-mix(in srgb, currentColor 70%, transparent); font-size: 13px; font-weight: 650; }
 .next-meeting h2 { margin: 2px 0 2px; font: 800 24px/1.15 var(--display); letter-spacing: -0.02em; }
 .next-projects { margin: 0; color: color-mix(in srgb, currentColor 75%, transparent); font-size: 13px; font-weight: 600; }
@@ -1991,6 +2035,10 @@ button.variant.drop:hover .x, button.variant.drop:focus-visible .x { color: var(
 .need-head-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .need-meeting { color: var(--ink); font: 700 17px/1.3 var(--display); }
 .need-meeting:hover { color: var(--you-ink); }
+/* In Review the sheet's title is the page's heading, at the size of a card's title. */
+.review-sheet .need-head-top h1 { flex: 1 1 auto; min-width: 0; font: 700 20px/1.25 var(--display); letter-spacing: -0.01em; }
+.review-sheet .need-head-top h1 .link { color: var(--ink); text-align: left; }
+.review-sheet .need-head-top h1 .link:hover { color: var(--you-ink); }
 .need-when { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 .need-summary { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .need-rows { display: flex; flex-direction: column; padding: 0 20px; border-top: 1px solid var(--rule);
@@ -2021,25 +2069,24 @@ button.variant.drop:hover .x, button.variant.drop:focus-visible .x { color: var(
 .voice-play-pill .mini-stop { background: currentColor; }
 .voice-play-pill.playing { background: var(--selected); color: var(--you-ink); box-shadow: none; }
 .need-right { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
-.need-deck-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 0 4px; }
-.need-deck-next { color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.need-deck-foot { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; padding: 0 4px; }
+.need-deck-next { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.deck-step { min-width: 32px; }
 .need-name { width: 136px; padding: 4px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface);
   font-size: 13px; }
 .need-name:focus { border-color: var(--focus); outline: none; }
 
-/* The strip at the top of a meeting that needs something, and the dot in the list. */
-.needs-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 16px 0 0; padding: 8px 12px 8px 16px;
-  border-radius: 16px; background: var(--coral-soft); color: var(--coral-ink); font-size: 14px; animation: fade-in 200ms ease; }
-.needs-strip[hidden] { display: none; }
-.needs-strip b { font-weight: 700; }
-.needs-parts { flex: 1 1 auto; min-width: 0; }
-/* A part of the strip: goes to the control that answers it. */
-.needs-part { padding: 1px 6px; margin: 0 -2px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit;
-  text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px;
-  cursor: pointer; transition: background 120ms ease; }
-.needs-part:hover { background: color-mix(in srgb, currentColor 10%, transparent); text-decoration-color: currentColor; }
-.needs-strip .btn { margin-left: auto; color: var(--ink); }
-.needs-strip .needs-dot { position: static; }
+/* "● 2 to check" beside Play, and the dot in the list. */
+.needs-chip { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border: 0; border-radius: 999px;
+  background: var(--coral-soft); color: var(--coral-ink); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  animation: fade-in 200ms ease; }
+.needs-chip:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--coral-ink) 25%, transparent); }
+.needs-chip[hidden] { display: none; }
+.needs-chip .needs-dot { position: static; background: var(--danger); }
+.needs-dialog { width: min(640px, calc(100vw - 48px)); }
+.needs-dialog .need-card { border: 0; box-shadow: none; padding: 0; background: none; }
+.needs-dialog .need-head { display: none; }  /* the meeting is the page behind */
+.needs-dialog .dialog-buttons:empty { display: none; }
 .item { position: relative; }
 .needs-dot { position: absolute; top: 13px; right: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--v0); }
 .item .needs-dot + .item-title { padding-right: 16px; }

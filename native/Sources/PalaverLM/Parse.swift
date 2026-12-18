@@ -165,8 +165,25 @@ public enum NotesAnswer {
         let points = try listed(fields["points"]).map(point)
         fields["heading"] = .string(heading)
         fields["points"] = .array(points)
+        fields["start"] = seconds(fields["start"]).map { .int($0) }
         if Py.strip(heading).isEmpty && points.isEmpty { throw BrokenAnswer("a section with no heading and no points") }
         return fields.json
+    }
+
+    /// A section's start as the model gave it ("[07:05]", "7:05", "1:02:03" or seconds), in whole seconds; nil when
+    /// it is none of these, so a chapter without a time is still a chapter.
+    static func seconds(_ value: JSONValue?) -> Int? {
+        switch value {
+        case .int(let n)?: return n >= 0 ? n : nil
+        case .double(let d)?: return d >= 0 && d.isFinite ? Int(d) : nil
+        case .string(let s)?:
+            let clock = s.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t"))
+            let parts = clock.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+            guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }),
+                  parts.dropFirst().allSatisfy({ $0! < 60 }) else { return nil }
+            return parts.reduce(0) { $0 * 60 + $1! }
+        default: return nil
+        }
     }
 
     private static func point(_ item: JSONValue) throws -> JSONValue {

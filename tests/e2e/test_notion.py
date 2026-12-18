@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .conftest import _serve  # noqa: E402
-from .helpers import expect_toast, goto, more, open_meeting  # noqa: E402
+from .helpers import expect_toast, goto, more, open_meeting, share  # noqa: E402
 from .recordings import A  # noqa: E402
 from .stub_notion import OTHER, PARENT, PARENT_URL, TOKEN, WORKSPACE, StubNotion  # noqa: E402
 
@@ -56,7 +56,7 @@ def test_a_meeting_uploaded_from_its_menu_links_its_page(page, notion):
     served, stub = notion
     open_meeting(page, served, A)
     expect(page.locator("#main .notion-link")).to_have_count(0)
-    more(page).click()
+    share(page).click()
     expect(item(page, "Open in Notion")).to_have_count(0)
     item(page, "Upload to Notion").click()
     expect_toast(page, "Uploaded to Notion.")
@@ -67,10 +67,10 @@ def test_a_meeting_uploaded_from_its_menu_links_its_page(page, notion):
     expect(link).to_have_text("In Notion")
     link.click()
     assert _eventually(lambda: served.opened == [stub.page_url(1)])
-    more(page).click()
+    share(page).click()
     item(page, "Open in Notion").click()
     assert _eventually(lambda: served.opened == [stub.page_url(1)] * 2)
-    more(page).click()
+    share(page).click()
     item(page, "Upload to Notion Again").click()
     expect_toast(page, "Uploaded to Notion again. The earlier page stays in Notion until you remove it there.")
     assert len(stub.created) == 2
@@ -92,7 +92,7 @@ def test_a_changed_target_leaves_the_meeting_where_it_went(page, notion):
     more(page).click()
     item(page, "Keep on This Mac").click()
     expect(page.locator("#main .pill.local-only")).to_be_visible()
-    more(page).click()
+    share(page).click()
     expect(item(page, "Open in Notion")).to_be_visible()  # the page uploaded before is still there
     expect(item(page, "Upload to Notion Again")).to_have_count(0)
     assert not stub.created

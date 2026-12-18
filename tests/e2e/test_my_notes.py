@@ -224,7 +224,7 @@ def test_what_the_notes_took_from_mine_is_marked(page, app_server):
 
     _seed(app_server, A, [{"text": "Changed my mind", "at": None}])
     reload(page)
-    expect(page.locator("#main .stale")).to_contain_text("Your notes changed after these notes were written.")
+    expect(page.locator("#main .stale")).to_contain_text("Your notes changed after this summary was written.")
 
 
 # --- never lost (review of #44) --------------------------------------------------------------------------
@@ -309,9 +309,9 @@ def _tab_names(page):
     return page.locator("#main [role=tab]").evaluate_all("els => els.map((e) => e.querySelector('.tab-label').textContent)")
 
 
-def test_the_tabs_are_summary_notes_transcript_coach(page, app_server):
+def test_the_tabs_are_summary_timeline_transcript_notes_coach(page, app_server):
     open_meeting(page, app_server, A)
-    assert _tab_names(page) == ["Summary", "Notes", "Transcript", "Coach"]
+    assert _tab_names(page) == ["Summary", "Timeline", "Transcript", "My notes", "Coach"]
     summary = page.get_by_role("tab", name="Summary")
     expect(summary).to_have_attribute("aria-selected", "true")  # the generated notes come first
     expect(summary).to_have_attribute("title", re.compile("AI generated"))
@@ -325,8 +325,8 @@ def test_the_tabs_are_summary_notes_transcript_coach(page, app_server):
     goto(page, app_server, f"#/{LIVE}")
     # While it records: the coach from what is transcribed so far, and in this window (1280 px) the live assistant's
     # Ask tab (a wide one has it beside the meeting).
-    expect(page.locator("#main .tabs [role=tab]")).to_have_count(5)
-    assert _tab_names(page) == ["Summary", "Notes", "Transcript", "Coach", "Ask"]
+    expect(page.locator("#main .tabs [role=tab]")).to_have_count(6)
+    assert _tab_names(page) == ["Summary", "Timeline", "Transcript", "My notes", "Coach", "Ask"]
     expect(page.get_by_role("tab", name="Transcript")).to_have_attribute("aria-selected", "true")
 
 
@@ -379,11 +379,11 @@ def test_which_tab_a_meeting_opens_on(page, app_server):
     goto(page, app_server, f"#/{C}")
     expect(page.get_by_role("tab", name="Notes")).to_have_attribute("aria-selected", "true")
     expect(_pad(page).locator(".mn-text")).to_have_text("My own take")
-    # Neither: the summary tab, with its Write notes.
+    # Neither: the summary tab, with its Write summary.
     (app_server.root / B / "notes.json").unlink()
     goto(page, app_server, f"#/{B}")
     expect(page.get_by_role("tab", name="Summary")).to_have_attribute("aria-selected", "true")
-    expect(page.locator("#main .notes")).to_contain_text("No notes for this meeting yet.")
+    expect(page.locator("#main .notes")).to_contain_text("No summary for this meeting yet.")
 
 
 def test_a_paragraph_without_a_time_keeps_no_room_for_one(page, app_server):

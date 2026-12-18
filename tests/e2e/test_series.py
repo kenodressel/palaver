@@ -10,7 +10,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .helpers import (  # noqa: E402
-    expect_toast, goto, hash_of, heading, list_item, menu_item, open_meeting, run_from_menu, show_tab, undo_in_toast,
+    expect_toast, goto, hash_of, heading, list_item, open_meeting, run_from_menu, show_tab, undo_in_toast,
 )
 from .recordings import A, B, C  # noqa: E402
 from .stores import config_dir  # noqa: E402
@@ -24,7 +24,7 @@ def test_the_call_windows_title_and_people_name_a_meeting_without_an_event(page,
          "read_at": "2026-10-27T10:05:00+01:00"}))
     goto(page, app_server, f"#/{B}")
     expect(heading(page)).to_have_text("Northwind sync")
-    show_tab(page, "Transcript")
+    show_tab(page, "Timeline")  # its name fields offer the people the call window listed
     expect(list_item(page, B)).to_have_attribute("title", "No calendar event; title from the call window")
     names = page.locator("#meeting-names option")
     expect(names.and_(page.locator("[value='Valerie']"))).to_have_count(1)
@@ -134,19 +134,3 @@ def test_a_meeting_moves_to_another_series_and_leaves_it_from_its_menu(page, app
     undo_in_toast(page)
     expect(page.locator("#main .event-link .series-chip")).to_contain_text("Valerie 1:1")
 
-
-def test_a_series_of_the_users_remembers_the_note_template_chosen_for_it(page, app_server):
-    config_dir().mkdir(parents=True, exist_ok=True)
-    (config_dir() / "series.json").write_text(json.dumps({"series": {
-        "s2": {"name": "Valerie 1:1", "project": None, "calendar_series": "", "call_title": "", "weekday": None,
-               "minutes": None, "learned": "you", "meetings": [B]}}}))
-    goto(page, app_server, f"#/{B}")
-    expect(heading(page)).to_have_text("Valerie 1:1")
-    page.locator("#main .notes .template-picker").click()
-    menu_item(page, "Interview").click()
-    ask = page.locator("#main .template-ask")
-    expect(ask).to_contain_text("Use Interview for every meeting of “Valerie 1:1”?")
-    ask.get_by_role("button", name="Use for this series").click()
-    expect_toast(page, "The next meetings of “Valerie 1:1” use Interview")
-    stored = json.loads((config_dir() / "templates.json").read_text())
-    assert stored["series"] == {"palaver:s2": {"template": "interview", "title": "Valerie 1:1"}}

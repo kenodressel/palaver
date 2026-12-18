@@ -12,7 +12,10 @@ import pytest
 
 from playwright.sync_api import expect  # noqa: E402
 
-from .helpers import cmd, expect_toast, goto, heading, list_ids, list_item, menu_item, more, open_meeting, toast, unfocus  # noqa: E402
+from .helpers import (  # noqa: E402
+    cmd, expect_toast, goto, heading, list_ids, list_item, menu_item, open_meeting, share, show_tab, toast,
+    unfocus,
+)
 from .recordings import A, B  # noqa: E402
 
 pytestmark = pytest.mark.e2e
@@ -23,9 +26,9 @@ def dialog(page):
 
 
 def export_from_menu(page, served, mid: str, *, voices: bool = False) -> str:
-    """Export… from ⋯; returns the file's path."""
+    """Export… from Share; returns the file's path."""
     open_meeting(page, served, mid)
-    more(page).click()
+    share(page).click()
     menu_item(page, "Export…").click()
     if voices:
         dialog(page).get_by_role("checkbox", name="Voices of the named people").check()
@@ -38,7 +41,7 @@ def export_from_menu(page, served, mid: str, *, voices: bool = False) -> str:
 
 def test_export_offers_what_goes_in_and_saves_the_file_to_downloads(page, app_server):
     open_meeting(page, app_server, A)
-    more(page).click()
+    share(page).click()
     menu_item(page, "Export…").click()
     d = dialog(page)
     expect(d.get_by_role("heading")).to_have_text("Export “Team standup”")
@@ -58,9 +61,9 @@ def test_export_offers_what_goes_in_and_saves_the_file_to_downloads(page, app_se
 
 
 def test_the_meeting_saved_as_markdown_and_mirrored_into_a_folder(page, app_server):
-    """#17: Save as Markdown from ⋯ puts one .md in Downloads; Settings → Storage mirrors every meeting into a folder."""
+    """#17: Save as Markdown from Share puts one .md in Downloads; Settings → Storage mirrors every meeting into a folder."""
     open_meeting(page, app_server, A)
-    more(page).click()
+    share(page).click()
     menu_item(page, "Save as Markdown").click()
     expect_toast(page, "Saved to Downloads: “2026-10-27 09-00 Team standup.md”")
     text = (app_server.home / "Downloads" / "2026-10-27 09-00 Team standup.md").read_text()
@@ -90,7 +93,7 @@ def test_escape_and_a_click_beside_do_not_close_the_dialog_while_it_works(page, 
     held = []
     page.route("**/api/meetings/*/export", lambda route: held.append(route))
     open_meeting(page, app_server, A)
-    more(page).click()
+    share(page).click()
     menu_item(page, "Export…").click()
     dialog(page).get_by_role("button", name="Export").click()
     page.wait_for_function("() => document.querySelector('.dialog .btn.primary')?.disabled")
@@ -107,7 +110,7 @@ def test_escape_and_a_click_beside_do_not_close_the_dialog_while_it_works(page, 
 def test_a_meeting_kept_on_this_mac_asks_before_it_is_exported(page, app_server):
     (app_server.root / A / "local_only.json").write_text("{}")
     open_meeting(page, app_server, A)
-    more(page).click()
+    share(page).click()
     menu_item(page, "Export…").click()
     dialog(page).get_by_role("button", name="Export").click()
     expect(dialog(page).get_by_role("heading")).to_have_text("This meeting is kept on this Mac")
@@ -133,6 +136,7 @@ def test_the_same_meeting_imported_asks_and_goes_beside_mine_then_undo_takes_it_
     expect(page.locator("#main .about .imported-line")).to_contain_text("Imported from Timo")
     expect_toast(page, "“Team standup” imported from Timo")
     # Names come as hints, named by the sender: Anna was named by hand there.
+    show_tab(page, "Timeline")
     expect(page.locator('#main .lane-group[data-label="SPEAKER_00"] .inferred')).to_have_text("named by Timo")
 
     toast(page).get_by_role("button", name="Undo").click()

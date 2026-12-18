@@ -28,7 +28,7 @@ function tr(extra = {}) {
 test("transcriberOptions: this Mac first, then each service; one not set up can't be picked", () => {
   const options = transcriberOptions(tr());
   assert.deepEqual(options.map((o) => o.value), ["local", "assemblyai", "openai-transcribe"]);
-  assert.equal(options[0].label, "On this Mac · Parakeet");
+  assert.equal(options[0].label, "On this Mac · Cohere Transcribe (live: Parakeet)");
   assert.equal(options[1].label, "AssemblyAI · universal-3-5-pro");
   assert.equal(options[2].disabled, true);
   assert.match(options[2].label, /save the endpoint first/);

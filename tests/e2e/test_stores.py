@@ -188,12 +188,9 @@ def test_glossary_term_menu_and_its_fields(page, app_server):
     note.press("Enter")
     expect_toast(page, "Note on “Attakring” saved")
     row = page.locator("#main .term-row")
-    expect(row.get_by_role("button", name="Remove Atterkring")).to_be_hidden()  # heard as text until pointed at
-    row.hover()
-    row.get_by_role("button", name="Remove Atterkring").click()
+    row.get_by_role("button", name="Remove Atterkring").click()  # each spelling a chip with its ×
     expect_toast(page, "“Atterkring” is no longer respelled as “Attakring”. Respelled 1 word in 1 meeting.")
     undo_in_toast(page)
-    row.hover()
     expect(row.get_by_role("button", name="Remove Atterkring")).to_be_visible()
 
 
@@ -234,8 +231,8 @@ def test_a_persons_menu(page, shared_server):
 
 
 def test_a_suggested_spelling_can_be_taken_out_with_a_click(page, app_server):
-    """"Team" is no spelling of Timo: a click on it says so for that
-    spelling alone; "Not this" then goes for every spelling left."""
+    """"Team" is no spelling of Timo: unticked, the others are added and "Team" alone is dismissed (#53);
+    "Not this" goes for every spelling."""
     import json
 
     card = {"kind": "variant", "key": "variant:team:timo", "term": "Timo", "variants": ["Team", "Tmo"],
@@ -246,8 +243,9 @@ def test_a_suggested_spelling_can_be_taken_out_with_a_click(page, app_server):
     page.route("**/api/glossary/reject", lambda route: (sent.append(json.loads(route.request.post_data)),
                                                         route.continue_()))
     goto(page, app_server, "#/glossary")
-    page.get_by_role("button", name="“Team” is not “Timo”").click()
-    expect_toast(page, "“Team” is no longer suggested for “Timo”")
+    page.get_by_role("checkbox", name="Team").uncheck()
+    page.get_by_role("button", name="Add 1").click()
+    expect_toast(page, re.compile(r"^“Tmo” → “Timo”"))
     assert sent == [{"keys": ["variant:team:timo"]}]
     reload(page)  # the card again, as stubbed
     page.get_by_role("button", name="Not this").click()

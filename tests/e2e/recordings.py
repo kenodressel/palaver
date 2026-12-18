@@ -54,7 +54,7 @@ def make_meeting(folder: Path, *, start: datetime, lines: list[Line], duration: 
                  names: dict[str, str] | None = None, title: str | None = None, notes: bool = True,
                  summary: str = "", decisions: list[str] = (), next_steps: list[dict] = (),
                  guesses: list[dict] = (), inferred: dict[str, dict] | None = None,
-                 event: dict | None = None) -> RecordingPaths:
+                 event: dict | None = None, sections: list[dict] | None = None) -> RecordingPaths:
     """A finished, transcribed recording in ``folder``. ``names``: labels
     named by hand; ``guesses``: names the notes found ({label, name,
     evidence}); ``inferred``: label → {name, rule, why, confidence};
@@ -80,7 +80,7 @@ def make_meeting(folder: Path, *, start: datetime, lines: list[Line], duration: 
         save_notes(paths, {
             "title": title or "Meeting",
             "summary": summary or f"What was said in {title or 'the meeting'}.",
-            "sections": [{"heading": "Updates", "points": [{"text": "Everyone gave an update", "details": []}]}],
+            "sections": sections or [{"heading": "Updates", "points": [{"text": "Everyone gave an update", "details": []}]}],
             "next_steps": list(next_steps),
             "decisions": list(decisions),
             "speaker_names": list(guesses),
@@ -155,6 +155,9 @@ def build_recordings(root: Path, live_pid: int | None) -> dict[str, RecordingPat
             summary="SPEAKER_00 finished the migration; the pelican deploy is blocked.",
             decisions=["Carla reviews the deploy after lunch"],
             next_steps=[{"owner": "SPEAKER_02", "task": "Review the pelican deploy"}],
+            sections=[{"heading": "Updates", "start": 0, "points": [{"text": "Everyone gave an update", "details": []}]},
+                      {"heading": "Blocked deploy", "start": 15,
+                       "points": [{"text": "The deploy is blocked until it is reviewed", "details": []}]}],
             guesses=[{"label": "SPEAKER_01", "name": "Bob", "evidence": "over to you Bob"}],
             inferred={"SPEAKER_02": {"name": "Carla", "rule": "elimination", "why": "the one invitee left",
                                      "confidence": 0.8}},

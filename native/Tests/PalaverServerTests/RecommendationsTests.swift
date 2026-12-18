@@ -165,7 +165,7 @@ private func b(_ v: Bool) -> SetupValue { .bool(v) }
     @Test func test_transcription_is_parakeet_on_any_apple_silicon() {
         for chip in CHIPS {
             let r = F.recs(chip, 8)["transcription"]!
-            #expect(r.value == s("local") && r.reason.contains("Parakeet"))
+            #expect(r.value == s("local") && r.reason.contains("Cohere Transcribe"))
             #expect(r.features.isEmpty)  // nothing to choose on master: no transcription feature yet
         }
     }

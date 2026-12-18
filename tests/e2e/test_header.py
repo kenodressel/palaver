@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from playwright.sync_api import expect
 
-from .helpers import about, about_line, goto, lane, open_meeting
+from .helpers import about, about_line, goto, lane, open_meeting, show_tab
 from .recordings import A, LIVE, _at
 from .stores import add_project
 
@@ -41,29 +41,34 @@ def test_the_header_lists_only_the_invitees_without_a_lane_so_nobody_is_named_tw
     _invite(app_server, ("Jonas Weber", "jonas@contoso.com"), ("Anna", "anna@contoso.com"),
             ("Mara Fischer", "mara@fabrikam.com"), ("Carla Rossi", "carla@contoso.com"))
     open_meeting(page, app_server, A)
-    # Anna and Carla (by her first name) spoke: their names are on their lanes, not in the header too.
+    # Anna and Carla (by her first name) spoke: their names are on their lanes, not under them too.
     expect(lane(page, "SPEAKER_00")).to_be_visible()
-    people = page.locator("#main .head .invitees .person-token")
+    row = page.locator("#main .people-row")
+    expect(row.locator(".people-row-label")).to_have_text("Invited, didn't speak")
+    people = row.locator(".invitees .person-token")
     expect(people).to_have_text(["Jonas Weber", "Mara Fischer"])
     expect(people.nth(0)).to_have_class("person-token silent")
     # The user's own organization goes without saying; another is in the tooltip only.
-    expect(page.locator("#main .head")).not_to_contain_text("Contoso", ignore_case=True)
-    expect(people.nth(1)).to_have_attribute("title", "Mara Fischer · Fabrikam · invited, no named voice")
-    expect(people.nth(0)).to_have_attribute("title", "Jonas Weber · invited, no named voice")
+    expect(row).not_to_contain_text("Contoso", ignore_case=True)
+    links = row.locator(".invitees .person-link")
+    expect(links.nth(1)).to_have_attribute("title", "Mara Fischer · Fabrikam · invited, no named voice · open in People")
+    expect(links.nth(0)).to_have_attribute("title", "Jonas Weber · invited, no named voice · open in People")
 
 
 def test_a_person_has_one_colour_in_the_lanes_the_list_and_the_text(page, app_server):
     open_meeting(page, app_server, A)
     anna = _color(lane(page, "SPEAKER_00"))
     assert anna.startswith("var(--v")
+    carla = _color(lane(page, "SPEAKER_02"))
     # The summary names her in her colour, as running text: no chip.
+    show_tab(page, "Summary")
     mark = page.locator("#main .notes .summary .name-mark")
     expect(mark).to_have_text(["Anna"])
     assert _color(mark) == anna
     # The next step's owner is a person token.
     owner = page.locator("#main .notes .todo .owner .person-token")
     expect(owner).to_have_text(["Carla"])
-    assert _color(owner) == _color(lane(page, "SPEAKER_02"))
+    assert _color(owner) == carla
     # The meeting list shows her the same way.
     listed = page.locator(f'#list .item[data-id="{A}"] .item-people .person-token', has_text="Anna")
     assert _color(listed) == anna

@@ -8,7 +8,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .helpers import (  # noqa: E402
-    audio, cmd, expect_toast, goto, heading, line, line_tool, menu_item, open_meeting,
+    audio, cmd, expect_toast, heading, line, line_tool, menu_item, open_meeting,
     toast, undo_in_toast, unfocus,
 )
 from .recordings import A, B, C, LIVE  # noqa: E402
@@ -168,20 +168,15 @@ def test_fix_spelling_everywhere_and_undo(page, app_server):
     assert app_server.api("/api/glossary")["terms"] == []
 
 
-def test_fix_everywhere_in_the_review_is_said_once_in_a_toast(page, app_server):
-    # #27: no notice stays above the headline while the review goes on; the toast opens the glossary when asked.
-    goto(page, app_server)
-    page.locator("#main .needs").get_by_role("button", name="Review all in order").click()
-    for at in (2, 3):
-        page.get_by_role("button", name="Skip").click()
-        expect(page.locator("#main .review-bar")).to_contain_text(f"Review · {at} of 3")
+def test_fix_everywhere_is_said_once_in_a_toast_that_opens_the_glossary(page, app_server):
+    # #27: no notice stays above the headline; the toast opens the glossary when asked.
+    open_meeting(page, app_server, A, tab="Transcript")
     line_tool(page, 4, "fixSpelling").click()
-    field = page.get_by_label("How “Atterkring” is spelled")
-    field.fill("Attakring")
-    field.press("Enter")
+    form = page.get_by_role("dialog", name="Fix the spelling")
+    form.get_by_label("How “Atterkring” is spelled").fill("Attakring")
+    form.get_by_role("button", name="Fix everywhere").click()
     t = expect_toast(page, _respelled("“Atterkring” is now “Attakring” everywhere"))
     expect(line(page, 4).locator(".glossed")).to_have_text("Attakring")
-    expect(page.locator("#main .review h1")).to_have_text("Team standup")
     expect(page.locator("#main .inline-notice")).to_have_count(0)
     expect(t.get_by_role("button", name="Undo")).to_be_visible()
     t.get_by_role("button", name="Open the glossary").click()

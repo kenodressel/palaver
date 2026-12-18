@@ -16,7 +16,7 @@ def title_field(page):
 
 def test_a_meeting_without_an_event_renamed_in_place_shows_so_in_the_list_and_is_undone(page, app_server):
     open_meeting(page, app_server, B)  # "Design review": no calendar event, titled by the notes
-    heading(page).click()
+    heading(page).get_by_role("button").click()
     field = title_field(page)
     expect(field).to_be_focused()
     expect(field).to_have_value("Design review")
@@ -35,7 +35,7 @@ def test_a_meeting_without_an_event_renamed_in_place_shows_so_in_the_list_and_is
 
 def test_escape_leaves_the_title_as_it_was(page, app_server):
     open_meeting(page, app_server, B)
-    heading(page).click()
+    heading(page).get_by_role("button").click()
     title_field(page).fill("Something else")
     title_field(page).press("Escape")
     expect(heading(page)).to_have_text("Design review")

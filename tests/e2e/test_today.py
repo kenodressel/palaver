@@ -3,7 +3,6 @@ next meeting with its prep, what needs the user (answered in place, or all
 in order in the review), the latest meetings; the strip and dot of a meeting
 that needs something; the ⌘K palette, by keyboard."""
 
-import json
 from datetime import datetime, timedelta
 
 import re
@@ -24,6 +23,11 @@ def _today(page):
 
 def _card(page, text):
     return page.locator("#main .need-card", has_text=text)
+
+
+def _sheet(page, mid):
+    """Today's sheet for a meeting: everything it needs, drafted, committed together by Looks good."""
+    return page.locator(f'#main .need-card[data-meeting="{mid}"]')
 
 
 def _count(page):
@@ -62,13 +66,15 @@ def test_the_window_opens_on_today(page, shared_server):
     expect(nxt).to_contain_text("1:1 with Lea")
     expect(nxt).to_contain_text("In 25 min")
 
-    expect(_count(page)).to_have_text("3")  # three meetings wait
-    expect(page.locator("#main .needs h2")).to_contain_text("Needs you · 3")
-    expect(_card(page, "Is Speaker 3 Carla?")).to_be_visible()
-    expect(_card(page, "Who is Speaker 2?")).to_be_visible()
+    expect(_count(page)).to_have_text("1")  # one meeting waits: its sheet asks all it needs at once
+    expect(page.locator("#main .needs h2")).to_have_text("Needs you")
+    sheet = _sheet(page, A)
+    expect(sheet.get_by_role("button", name="✓ Carla")).to_be_visible()  # the guess, drafted
+    expect(sheet.get_by_role("combobox", name="Name for Speaker 2")).to_be_visible()
 
     recent = page.locator("#main .recent .item[data-id]")
-    expect(recent.first).to_have_attribute("data-id", LIVE)  # the same items as the list
+    expect(recent.first).to_have_attribute("data-id", C)  # the newest finished: the live call is large above
+    expect(page.locator(f'#main .recent .item[data-id="{LIVE}"]')).to_have_count(0)
     expect(page.locator("#review-entry")).to_have_count(0)  # "Review all in order" took its place
 
     nxt.get_by_role("button", name="Prepare").click()
@@ -91,64 +97,62 @@ def test_a_meeting_opens_from_today_under_meetings(page, shared_server):
 
 def test_needs_you_is_answered_in_place_with_undo(page, app_server):
     goto(page, app_server)
-    card = _card(page, "Is Speaker 3 Carla?")
-    expect(card).to_contain_text("Team standup")
-    card.get_by_role("button", name="Yes").click()
-    expect(card).to_have_count(0)  # it leaves
-    expect_toast(page, "Speaker 3 is Carla")
-    who = {s["label"]: s for s in app_server.api(f"/api/meetings/{A}")["speakers"]}
-    assert who["SPEAKER_02"]["named_by"] == "you"
-
-    name = _card(page, "Who is Speaker 2?")
-    name.get_by_role("button", name="Bob").click()  # the name the notes found
-    expect(name).to_have_count(0)
-    expect_toast(page, "Speaker 2 is now Bob")
-    undo_in_toast(page)
-    expect(_card(page, "Who is Speaker 2?")).to_be_visible()  # back in its place
+    sheet = _sheet(page, A)
+    expect(sheet).to_contain_text("Team standup")
+    sheet.get_by_role("button", name="Bob", exact=True).click()  # the name the notes found
+    expect(sheet.get_by_role("button", name="✓ Bob")).to_be_visible()  # a draft: nothing saved yet
     assert {s["label"]: s["name"] for s in app_server.api(f"/api/meetings/{A}")["speakers"]}["SPEAKER_01"] is None
+    sheet.get_by_role("button", name="Looks good").click()
+    expect(sheet).to_have_count(0)  # it leaves
+    expect_toast(page, "“Team standup” reviewed")
+    after = app_server.api(f"/api/meetings/{A}")
+    who = {s["label"]: s for s in after["speakers"]}
+    assert (who["SPEAKER_01"]["name"], who["SPEAKER_02"]["name"]) == ("Bob", "Carla")
+    assert who["SPEAKER_02"]["named_by"] == "you" and after["reviewed"]
+    expect(page.locator("#main .needs")).to_contain_text("Nothing waits on you.")
 
-    typed = _card(page, "Who is Speaker 2?")
-    field = typed.get_by_role("combobox", name="Name for Speaker 2")
-    field.fill("Bert")
-    field.press("Enter")
-    expect(typed).to_have_count(0)
-    expect_toast(page, "Speaker 2 is now Bert")
-
-    expect(_count(page)).to_have_text("3")
-    reviewed = page.locator(f'#main .need-card[data-meeting="{C}"]')
-    reviewed.get_by_role("button", name="Mark reviewed").click()
-    expect(reviewed).to_have_count(0)
-    expect_toast(page, "“Design review, part two” is marked reviewed.")
-    expect(_count(page)).to_have_text("2")
-    assert app_server.api(f"/api/meetings/{C}")["reviewed"]
     undo_in_toast(page)
-    expect(_count(page)).to_have_text("3")
-    expect(page.locator(f'#main .need-card[data-meeting="{C}"]')).to_be_visible()
+    expect(_sheet(page, A)).to_be_visible()  # back in its place
+    after = app_server.api(f"/api/meetings/{A}")
+    assert {s["label"]: s["name"] for s in after["speakers"]}["SPEAKER_01"] is None and not after["reviewed"]
 
 
-def test_a_meeting_that_needs_something_has_a_strip_and_a_dot(page, shared_server):
+def test_a_name_typed_in_the_sheet_is_saved_with_it(page, app_server):
+    goto(page, app_server)
+    sheet = _sheet(page, A)
+    sheet.get_by_role("combobox", name="Name for Speaker 2").fill("Bert")
+    sheet.get_by_role("button", name="✓ Carla").click()  # not Carla after all: left without a name
+    expect(sheet.get_by_role("button", name="× Carla")).to_be_visible()
+    sheet.get_by_role("button", name="Looks good").click()
+    expect_toast(page, "“Team standup” reviewed")
+    who = {s["label"]: s for s in app_server.api(f"/api/meetings/{A}")["speakers"]}
+    assert who["SPEAKER_01"]["name"] == "Bert" and not who["SPEAKER_02"]["name"]
+
+
+def test_a_meeting_that_needs_something_has_a_chip_and_a_dot(page, shared_server):
     open_meeting(page, shared_server, A)
-    strip = page.locator("#main .needs-strip")
-    expect(strip).to_contain_text("2 things to check")
-    expect(strip).to_contain_text("1 voice without a name")
-    expect(strip).to_contain_text("a name to confirm")
+    chip = page.locator("#main .toolbar .needs-chip")
+    expect(chip).to_have_text("2 to check")
+    expect(chip).to_have_attribute("title", re.compile(r"1 voice without a name.*a name to confirm"))
     expect(list_item(page, A).locator(".needs-dot")).to_have_count(1)
-    expect(list_item(page, B).locator(".needs-dot")).to_have_count(0)  # only its review is open
-    strip.get_by_role("button", name="Review").click()
-    expect(page.locator("#main .review-bar")).to_contain_text("Review · 3 of 3")
-    expect(page.locator("#main .review h1")).to_have_text("Team standup")
 
 
-def test_a_part_of_the_strip_goes_to_what_answers_it(page, shared_server):
-    open_meeting(page, shared_server, A)
-    items = next(m for m in shared_server.api("/api/needs")["meetings"] if m["id"] == A)["items"]
-    unnamed = next(i for i in items if i["kind"] == "unnamed")["label"]
-    speaker = next(i for i in items if i["kind"] == "speaker")["label"]
-    strip = page.locator("#main .needs-strip")
-    strip.get_by_role("button", name="1 voice without a name").click()
-    expect(page.locator(f'#main .lane-group[data-label="{unnamed}"] .name-input')).to_be_focused()
-    strip.get_by_role("button", name="a name to confirm").click()
-    expect(page.locator(f'#main .lane-group[data-label="{speaker}"] :focus')).to_have_count(1)
+def test_the_chip_asks_in_place_and_goes_once_all_is_answered(page, app_server):
+    """The meeting's chip opens Today's card for it in a dialog; Not now closes it, Looks good answers what is left."""
+    open_meeting(page, app_server, A)
+    chip = page.locator("#main .toolbar .needs-chip")
+    chip.click()
+    sheet = page.get_by_role("dialog")
+    expect(sheet.get_by_role("combobox", name="Name for Speaker 2")).to_be_visible()
+    sheet.get_by_role("button", name="Not now").click()
+    expect(sheet).to_have_count(0)
+    chip.click()
+    sheet.get_by_role("button", name="Bob", exact=True).click()  # the name the notes found, as the draft
+    sheet.get_by_role("button", name="Looks good").click()  # with Carla, the guess already drafted
+    expect(sheet).to_have_count(0)
+    expect(page.locator("#main .toolbar .needs-chip")).to_be_hidden()
+    names = {s["label"]: s["name"] for s in app_server.api(f"/api/meetings/{A}")["speakers"]}
+    assert names["SPEAKER_01"] == "Bob" and names["SPEAKER_02"] == "Carla"
 
 
 def _palette(page):
@@ -226,7 +230,7 @@ def test_the_palette_opens_while_typing_in_a_field(page, shared_server):
 
 
 def test_the_ribbon_splits_where_pointed(page, shared_server):
-    open_meeting(page, shared_server, B)
+    open_meeting(page, shared_server, B, tab="Timeline")
     expect(page.locator("#main .ribbon")).to_be_visible()
     # No "Continued from" / "Continues in" tabs on its edge (the user found them not worth the room).
     expect(page.locator("#main .ribbon .continues")).to_have_count(0)
@@ -234,6 +238,7 @@ def test_the_ribbon_splits_where_pointed(page, shared_server):
 
     track = page.locator("#main .ribbon .track").first
     box = track.bounding_box()
+    page.keyboard.down("Alt")  # ⌥ shows the cut line, so a plain click on the ribbon plays from there
     page.mouse.move(box["x"] + box["width"] * 0.49, box["y"] + box["height"] / 2)
     cut = page.locator("#main .ribbon .ribbon-cut")
     expect(cut).to_be_visible()
@@ -242,6 +247,7 @@ def test_the_ribbon_splits_where_pointed(page, shared_server):
     expect(cut.get_by_role("button")).to_have_text("Split at 0:38")  # it follows
     page.mouse.move(box["x"] + box["width"] * 0.49, box["y"] + box["height"] / 2)
     cut.get_by_role("button").click()
+    page.keyboard.up("Alt")
     expect(page.locator("#main .cut-bar")).to_contain_text("This line (0:20) and everything after it")
     page.locator("#main .cut-bar").get_by_role("button", name="Cancel").click()
 
@@ -250,7 +256,7 @@ def test_a_poll_keeps_today_as_it_is_and_the_focus_where_it_was(page, shared_ser
     goto(page, shared_server)
     expect(page.locator("#main .live-now")).to_contain_text("Hi Timo")  # Today has all it shows
     page.wait_for_load_state("networkidle")
-    button = page.locator(f'#main .need-card[data-meeting="{C}"]').get_by_role("button", name="Mark reviewed")
+    button = _sheet(page, A).get_by_role("button", name="Looks good")
     button.focus()
     page.evaluate("""document.activeElement.__mark = 1;
       for (const el of document.querySelectorAll('#main .live-now, #main .need-card, #main .recent .item')) el.__mark = 1""")
@@ -301,21 +307,21 @@ def test_the_call_being_recorded_is_still_live_after_a_minute(app_server):
     assert live["status"] == "recording" and not live["finishing"]
 
 
-def test_an_answer_leaves_a_name_typed_in_another_card(page, app_server):
+def test_a_poll_leaves_a_name_typed_in_the_sheet(page, app_server):
     goto(page, app_server)
-    field = _card(page, "Who is Speaker 2?").get_by_role("combobox", name="Name for Speaker 2")
+    field = _sheet(page, A).get_by_role("combobox", name="Name for Speaker 2")
     field.fill("Ber")
-    _card(page, "Is Speaker 3 Carla?").get_by_role("button", name="Yes").click()
-    expect_toast(page, "Speaker 3 is Carla")
-    expect(_card(page, "Is Speaker 3 Carla?")).to_have_count(0)
+    page.evaluate("window.palaver.poll()")
+    page.wait_for_timeout(500)
     expect(field).to_have_value("Ber")
+    expect(field).to_be_focused()
 
 
 def test_an_undo_refreshes_the_meeting_it_touched(page, app_server):
     goto(page, app_server)
-    _card(page, "Is Speaker 3 Carla?").get_by_role("button", name="Yes").click()
-    expect_toast(page, "Speaker 3 is Carla")
-    open_meeting(page, app_server, A)
+    _sheet(page, A).get_by_role("button", name="Looks good").click()  # Carla, as guessed
+    expect_toast(page, "“Team standup” reviewed")
+    open_meeting(page, app_server, A, tab="Timeline")
     carla = page.locator('#main .lane-group[data-label="SPEAKER_02"]')
     expect(carla.locator(".inferred-row")).to_have_count(0)  # confirmed
     page.evaluate("document.activeElement?.blur()")
@@ -327,7 +333,8 @@ def test_meetings_without_a_meeting_open(page, shared_server):
     goto(page, shared_server, "#/meetings")
     expect(page.locator("#list .item[data-id]")).to_have_count(4)
     expect(page.locator("#list .item[aria-current=true]")).to_have_count(0)  # nothing opened by itself
-    expect(page.locator("#main .empty")).to_have_text("Pick a meeting on the left.")
+    expect(page.locator("#main .empty")).to_contain_text("Pick a meeting on the left.")
+    expect(page.locator("#main .empty .btn")).to_have_text("Open the newest: Design review, part two")
     assert hash_of(page) == "#/meetings"
 
 
@@ -340,21 +347,24 @@ def test_the_needs_dot_is_said_too(page, shared_server):
 def test_a_reviewed_meeting_shows_what_is_new_since(page, app_server):
     app_server.api(f"/api/meetings/{A}/reviewed", {"done": True})  # left: Speaker 2, Carla
     goto(page, app_server)
-    expect(_count(page)).to_have_text("2")  # B and C
-    expect(page.locator(f'#main .need-card[data-meeting="{A}"]')).to_have_count(0)
+    expect(page.locator("#main .needs")).to_contain_text("Nothing waits on you.")
+    expect(_count(page)).to_be_hidden()
+    expect(_sheet(page, A)).to_have_count(0)
     expect(list_item(page, A)).not_to_contain_text("to name")  # Speaker 2 was seen and left at the review
 
 
 def test_dont_know_takes_a_voice_off_the_to_dos_until_undone(page, app_server):
     goto(page, app_server)
     expect(list_item(page, A)).to_contain_text("1 to name")
-    card = _card(page, "Who is Speaker 2?")
-    card.get_by_role("button", name="Don't Know").click()
-    expect(card).to_have_count(0)  # it leaves
-    expect_toast(page, "Speaker 2 stays without a name · not asked again")
+    sheet = _sheet(page, A)
+    sheet.get_by_role("button", name="Don't know").click()
+    expect(sheet.get_by_role("button", name="✓ Don't know")).to_be_visible()
+    sheet.get_by_role("button", name="Looks good").click()
+    expect(sheet).to_have_count(0)  # it leaves
+    expect_toast(page, "“Team standup” reviewed")
     expect(list_item(page, A)).not_to_contain_text("to name")
     who = {s["label"]: s for s in app_server.api(f"/api/meetings/{A}")["speakers"]}
     assert (who["SPEAKER_01"]["name"], who["SPEAKER_01"]["unknown"]) == (None, True)  # still a lane without a name
     undo_in_toast(page)
-    expect(_card(page, "Who is Speaker 2?")).to_be_visible()  # back in its place
+    expect(_sheet(page, A)).to_be_visible()  # back in its place
     expect(list_item(page, A)).to_contain_text("1 to name")

@@ -47,8 +47,6 @@ public struct StorePaths: Sendable {
     public var glossary: URL { cfg("glossary.json") }
     /// Versioned read-only glossary export for external apps such as Sabbel (#52).
     public var glossaryExport: URL { cfg("glossary-export.json") }
-    /// The user's own note templates and the template remembered for each calendar series (#13).
-    public var noteTemplates: URL { cfg("templates.json") }
     public var organizations: URL { cfg("organizations.json") }
     public var attributions: URL { cfg("attributions.json") }
     public var prepared: URL { cfg("prepared.json") }

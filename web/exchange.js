@@ -77,7 +77,7 @@ export function dialog({ title, body = [], buttons, label = title }) {
   }
   document.addEventListener("keydown", onKey, true);
   document.body.append(backdrop);
-  (hasDanger ? row.firstChild : row.lastChild).focus();
+  ((hasDanger ? row.firstChild : row.lastChild) || box.querySelector("button, input"))?.focus();  // no buttons: its first control
   return { result, close, el: box };
 }
 

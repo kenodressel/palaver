@@ -8,6 +8,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .helpers import (  # noqa: E402
+    on_tab,
     cmd, expect_toast, lane, line, menu_item, more, open_meeting, run_from_menu, speakers_in_transcript,
     toast, undo_in_toast, unfocus,
 )
@@ -61,10 +62,11 @@ def test_not_a_speaker_and_undo(page, app_server):
     expect(lane(page, "SPEAKER_01")).to_have_count(0)
     expect(line(page, 15)).to_have_count(0)  # its lines go with it
     expect_toast(page, "Speaker 2 removed · 1 line")
+    on_tab(page, "Timeline")
     expect(page.locator("#main .ribbon-foot")).to_contain_text("Speaker 2 removed")
     undo_in_toast(page)
-    expect(lane(page, "SPEAKER_01")).to_have_count(1)
     expect(line(page, 15)).to_have_count(1)
+    expect(lane(page, "SPEAKER_01")).to_have_count(1)
     expect(page.locator("#main .ribbon-foot")).to_have_count(0)
 
 
@@ -81,7 +83,7 @@ def test_dont_know_who_this_is_and_ask_me_again(page, app_server):
 
 def test_a_removed_speaker_is_restored_from_under_the_lanes(page, app_server):
     app_server.api(f"/api/meetings/{A}/remove", {"label": "SPEAKER_01", "removed": True})
-    open_meeting(page, app_server, A)
+    open_meeting(page, app_server, A, tab="Timeline")
     page.locator("#main .ribbon-foot").get_by_role("button", name="Restore").click()
     expect(lane(page, "SPEAKER_01")).to_have_count(1)
     expect_toast(page, "Speaker 2 restored")
@@ -99,6 +101,7 @@ def test_rename_from_the_lane_menu(page, app_server):
     unfocus(page)
     cmd(page, "z")
     expect(line(page, 15).locator(".speaker")).to_have_text("Speaker 2")
+    on_tab(page, "Timeline")
     expect(page.get_by_label("Name for Speaker 2")).to_have_value("")
 
 
@@ -134,7 +137,7 @@ def test_a_naming_failure_rolls_back(page, app_server):
             route.continue_()
 
     page.route(re.compile(r"/api/meetings/[^/]+/speakers$"), speakers)
-    open_meeting(page, app_server, A, tab="Transcript")
+    open_meeting(page, app_server, A, tab="Timeline")
     field = page.get_by_label("Name for Speaker 2")
     field.fill("Bob")
     field.press("Enter")

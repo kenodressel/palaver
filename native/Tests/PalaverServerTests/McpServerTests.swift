@@ -112,7 +112,7 @@ private func refused(_ text: String, _ body: () throws -> Any) -> Bool {
         let briefs = try #require(try m.listMeetings(project: "hiring").arrayValue)
         #expect(briefs.count == 1)
         #expect(briefs[0]["id"] == .string(MEETING) && briefs[0]["projects"] == .strings(["Hiring"])
-                && briefs[0]["summary"] == .string("SPEAKER_00 ran it."))
+                && briefs[0]["summary"] == .string("Rico ran it."))  // the names, as the window shows them
         #expect(ids(try m.listMeetings(person: "rico")) == [MEETING])
         #expect(try m.listMeetings(since: "2026-11-01") == .array([]))
 

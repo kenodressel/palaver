@@ -79,16 +79,14 @@ to the new folders at the first start.
 - **Notes.** Title, a one-line summary, the topics in the order they came
   up, decisions, and next steps with owners. Written by a local language
   model (Gemma 4 12B) in the meeting's language, German or English. Your own
-  notes from the Notes tab (text and screenshots) go into them too.
-- **Note templates.** A 1:1, a customer call, an interview, a workshop or a
-  stand-up gets the sections it needs ("Interview": candidate, strengths,
-  concerns, recommendation). Picked from the calendar title or the series,
-  changed with "Template: … ▾" above the notes; your own in Settings → Note
-  Templates.
+  notes from the My notes tab (text and screenshots) go into them too.
+- **Chapters.** Each topic of the summary says when it began: "▶ 7:02"
+  beside it plays from there, and the Timeline shows the chapters above the
+  speakers.
 - **Transcript.** Without filler words and stutters. Click a line to hear
   it, fix a word by hand, or cut a recording in two where one call ran into
   the next.
-- **Who spoke when.** One lane per speaker. Type a name, or take a
+- **Who spoke when.** The Timeline tab: one lane per speaker. Type a name, or take a
   suggestion: an invitee from the calendar, a voice Palaver knows, or a name
   the conversation reveals ("Hi Timo"). With the calendar and a few
   meetings, many voices name themselves, and Palaver says why it thinks so.

@@ -30,7 +30,7 @@ def test_open_shows_notes_and_transcript(page, shared_server):
     expect(page.locator("#main .transcript .turn")).to_have_count(5)
     assert speakers_in_transcript(page) == ["Timo", "Anna", "Speaker 2", "Carla", "Timo"]
     expect(line(page, 15).locator(".said")).to_contain_text("The pelican deploy is still blocked.")
-    expect(page.locator("#player")).to_be_visible()
+    expect(page.locator("#player")).to_be_hidden()  # it comes with the first Play
     expect(page.locator("#duration")).to_have_text("0:40")
 
 
@@ -88,20 +88,22 @@ def test_click_a_line_to_seek(page, shared_server):
 
 
 def test_name_a_speaker(page, app_server):
-    open_meeting(page, app_server, A, tab="Transcript")
+    open_meeting(page, app_server, A, tab="Timeline")
     field = page.get_by_label("Name for Speaker 2")
     field.fill("Bob")
     field.press("Enter")
     expect_toast(page, "Speaker 2 is now Bob")
-    expect(line(page, 15).locator(".speaker")).to_have_text("Bob")
     expect(lane(page, "SPEAKER_01").locator(".voice-play")).to_have_count(0)  # a sure name: no play button
+    show_tab(page, "Transcript")
+    expect(line(page, 15).locator(".speaker")).to_have_text("Bob")
     reload(page)
+    show_tab(page, "Timeline")
     expect(page.get_by_label("Name for Bob")).to_have_value("Bob")
     assert app_server.api(f"/api/meetings/{A}")["transcript"][2]["speaker"] == "Bob"
 
 
 def test_a_name_suggestion_names_with_one_click(page, app_server):
-    open_meeting(page, app_server, A)
+    open_meeting(page, app_server, A, tab="Timeline")
     chip = lane(page, "SPEAKER_01").locator(".hints .chip", has_text="Bob")
     expect(chip).to_have_attribute("title", "Name Speaker 2 Bob")
     expect(chip).to_contain_text("“over to you Bob”")  # what the notes found
@@ -111,7 +113,7 @@ def test_a_name_suggestion_names_with_one_click(page, app_server):
 
 
 def test_a_voice_without_a_sure_name_can_be_played_in_place(page, shared_server):
-    open_meeting(page, shared_server, A)
+    open_meeting(page, shared_server, A, tab="Timeline")
     expect(lane(page, "SPEAKER_01").locator(".voice-play")).to_be_visible()  # no name yet
     expect(lane(page, "SPEAKER_02").locator(".voice-play")).to_be_visible()  # an inferred name
     expect(lane(page, "SPEAKER_00").locator(".voice-play")).to_have_count(0)  # named by hand
@@ -122,7 +124,7 @@ def test_a_voice_without_a_sure_name_can_be_played_in_place(page, shared_server)
 @pytest.mark.usefixtures("audio_decoding")
 def test_a_voice_sample_can_be_stopped(page, shared_server):
     """#22: while a sample plays its ▶ is a stop button; a click, Escape or another sample stops it."""
-    open_meeting(page, shared_server, A)
+    open_meeting(page, shared_server, A, tab="Timeline")
     two = lane(page, "SPEAKER_01")
     three = lane(page, "SPEAKER_02")
     two.get_by_role("button", name="Play voice of Speaker 2").click()

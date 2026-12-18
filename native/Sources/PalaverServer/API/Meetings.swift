@@ -248,7 +248,7 @@ public enum MeetingsAPI {
             ("finishing", .bool(finishing(paths, status))),
             ("title", .str(title)),
             ("title_from", .str(titleFrom)),
-            ("summary", glossary.applyTo(try get(notes, "summary"))),
+            ("summary", Notes.shown(glossary.applyTo(try get(notes, "summary")), names)),
             ("people", .strings(people)),
             ("unnamed", .int(unnamed.count)),
             ("nameless", .int(nameless.count)),

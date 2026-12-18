@@ -9,7 +9,7 @@ import pytest
 
 from playwright.sync_api import expect  # noqa: E402
 
-from .helpers import goto, heading, list_item  # noqa: E402
+from .helpers import goto, heading, list_item, show_tab  # noqa: E402
 
 pytestmark = pytest.mark.e2e
 
@@ -53,6 +53,7 @@ def test_an_imported_notion_note_is_marked_and_links_its_page(page, app_server):
     expect(link).to_have_attribute("href", URL)
     expect(link).to_have_attribute("target", "_blank")
     # One lane for everyone, nothing to play; the notes are Notion's, up to date.
+    show_tab(page, "Timeline")
     expect(page.locator("#main .lane-group")).to_have_count(1)
     expect(page.locator("#main .lane-group .name-input")).to_have_attribute("placeholder", "Unknown speakers")
     expect(page.locator("#main .voice-play")).to_have_count(0)

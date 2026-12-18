@@ -43,7 +43,7 @@ import { reportMeeting, reportDraft, reportDoneText, actionCatalog, exportedText
 // Export and import of a meeting (#58).
 import { inferredText, importedLine, importedText, GLOBAL_COMMANDS, sourceName, sourceTitle } from "./logic.js";
 // Follow-ups after a call (#18).
-import { followUpButton, followUpAddedText, recapTitle } from "./logic.js";
+import { followUpButton, followUpAddedText, recapTitle, chaptersOf } from "./logic.js";
 import { recordingNow, recordingCommand, RECORD_TEXT } from "./logic.js";
 import { mutedIn, muteUnfollowed, mutedText, unfollowedText } from "./logic.js";
 import { eventPickerChoices, EVENT_FILTER_AFTER, seriesView, titleSourceText } from "./logic.js";
@@ -52,7 +52,7 @@ import { seriesChoice, seriesMovedText, seriesCommands, seriesEditText, seriesLe
   from "./logic.js";
 import { openExport, pickImport, wireDrop, importFile, askVoices, decideVoices, dialog } from "./exchange.js";
 // Updates and uninstalling (#60).
-import { updateIndicator, updateView, SETTINGS_PANES, settingsPane, settingsEntries } from "./logic.js";
+import { updateIndicator, updateView, SETTINGS_PANES, SETTINGS_GROUPS, settingsPane, settingsEntries } from "./logic.js";
 // One person, one look; the header's people and projects; About this recording (UI cleanup 2026-10-30).
 import { personColor, laneColors, attendeeTokens, meetingPeople, ownerTokens, nameMarks, projectView, aboutLines,
   sameTitle } from "./logic.js";
@@ -224,11 +224,6 @@ const state = {
   cutAt: null,     // the moment the open meeting would be cut at
   titleEdit: null, // the open meeting's title being typed: {id, draft}
   sharedAsk: null, // the meeting just unmarked whose series is still remembered (#56)
-  noteTemplates: null,  // every note template and the series remembered (/api/note-templates, #13)
-  templateAsk: null,    // the meeting whose template was just chosen: the same for its calendar series too?
-  templatesLoading: false,  // Settings → Note Templates is loading them
-  templatesError: null,     // what the last change to them (or loading them) said
-  templateDrafts: {},       // template id ("new": the one being added) -> {name, instructions} typed, not saved yet
   question: null,  // whether to stop the manual recording (/api/recording/question)
   mcp: null,       // Claude access: connected clients, the access log, setup (/api/mcp)
   mcpFilter: { client: "", meeting: "" },  // the access log's filters in Settings
@@ -586,10 +581,10 @@ async function openMeeting(id, at, { how = "push", tab = null } = {}) {
       state.editAt = null;
       state.titleEdit = null;
       state.coach = null;
-      state.tab = meetingTab(m, { asked: tab, at, current: state.tab });
+      state.tab = meetingTab(m, { asked: tab, at });
       audio.pause();
       audio.src = m.has_audio ? `/api/meetings/${encodeURIComponent(id)}/audio?track=mix` : "";
-      $("#player").hidden = !m.has_audio;
+      $("#player").hidden = true;  // until it plays
       $("#duration").textContent = clock(m.duration);
       $("#scrub").max = m.duration || 1;
     }
@@ -619,9 +614,9 @@ function statusPill(m) {
   return null;
 }
 
-// "Wed, Oct 28 · 12:00 · 52 min · ✓ Reviewed": when, how long, its one status;
-// "from Anna" on an imported meeting.
-function dateLine(m, start) {
+// The meta line: "Wed, Oct 28 · 12:00 · 52 min · ✓ Reviewed", "from Anna" on an imported meeting, then the
+// calendar event, the series, the projects and who spoke, each changed by a click on it.
+function dateLine(m, start, color) {
   const parts = [
     start ? h("span", { title: `${dayFmt.format(start)}, ${timeFmt.format(start)}` }, shortDayFmt.format(start)) : null,
     start ? h("span", {}, timeFmt.format(start)) : null,
@@ -638,8 +633,28 @@ function dateLine(m, start) {
       : h("span", { class: "from imported-mark", title: sourceTitle(m.source) }, `Imported from ${sourceName(m.source)}`)) : null,
     m.notion ? notionLink(m) : null,
   ].filter(Boolean);
+  const facts = [renderEventLink(m), m.status === "ready" || m.live ? renderMeetingProjects(m) : null,
+    speakerStack(m, color)].filter(Boolean);
   return h("div", { class: "when" },
-    parts.flatMap((p, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), p] : [p])));
+    parts.flatMap((p, i) => (i ? [h("span", { class: "sep", "aria-hidden": "true" }, "·"), p] : [p])),
+    facts);
+}
+
+// Who spoke, as a stack of their avatars and their names: a click opens the Timeline, where they are named.
+function speakerStack(m, color) {
+  if (!meetingTabs(m).includes("timeline")) return null;
+  const shown = m.speakers.filter((s) => s.is_user || s.name || s.shared || s.talk_seconds >= 10);
+  if (!shown.length) return null;
+  const name = (s) => (s.shared ? s.room || "Room" : s.name || s.display);
+  const names = shown.map(name);
+  const text = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
+  return h("button", { type: "button", class: "speaker-stack", title: "Who spoke when: the Timeline",
+    "aria-label": `Speakers: ${names.join(", ")}. Open the Timeline`,
+    onclick: () => { setTab("timeline"); renderMeeting(); saveHere(); } },
+  h("span", { class: "stack" }, shown.slice(0, 4).map((s) => h("span", {
+    class: `stack-dot${s.name || s.is_user || s.shared ? "" : " unnamed"}`, style: `--c:${color(s.label)}` },
+  avatar(s.name || s.is_user || s.shared ? name(s) : null)))),
+  h("span", { class: "stack-names" }, text));
 }
 
 // #34: where the meeting is in Notion, so a wrong workspace shows at once. One uploaded before the target changed stays
@@ -679,14 +694,12 @@ async function uploadToNotion(m, from) {
     : "Uploaded to Notion.", { short: true });
 }
 
-// The people on the left, the projects on the right; wrapping when narrow. Who spoke has a lane with their name in
-// the ribbon below: only the invitees without one are listed here, so nobody is named twice.
-function peopleRow(m) {
-  const ribbon = m.status === "ready" || m.transcript.length;
-  const tokens = attendeeTokens(m).filter((t) => !(ribbon && t.spoke));
-  const projects = m.status === "ready" || m.live ? renderMeetingProjects(m) : null;
-  if (!tokens.length && !projects) return null;
-  return h("div", { class: "people-row" }, tokens.length ? renderInvitees(m, tokens) : null, projects);
+// Under the Timeline's lanes: the invitees who have no lane, so nobody is named twice.
+function inviteesRow(m) {
+  const tokens = attendeeTokens(m).filter((t) => !t.spoke);
+  if (!tokens.length) return null;
+  return h("div", { class: "people-row" }, h("span", { class: "people-row-label" }, "Invited, didn't speak"),
+    renderInvitees(m, tokens));
 }
 
 // About this recording: what the recording itself says, folded away at the
@@ -722,16 +735,31 @@ function reportFrom(m, text) {
   openReport(m.id, text);
 }
 
-// [▶ Play] [Write notes] [⋯]: the frequent actions as buttons, the rare ones in the menu.
+// [● 2 to check] [▶ Play] [Share ▾] [⋯]: what is open, playing, everything that leaves Palaver, and the rest (what
+// changes the meeting) in the menu.
 function meetingToolbar(m) {
-  const c = meetingCommands(m);
   const more = moreButton(() => itemsFor(m, more), "More actions");
   return h("div", { class: "toolbar" },
+    needsChip(m),
     m.has_audio ? playButton() : null,
-    m.status === "ready" ? h("button", { type: "button", class: "tbtn primary", title: `${c.writeNotes.label} (${c.writeNotes.shortcut})`,
-      disabled: state.writing.has(m.id) || !c.writeNotes.enabled, onclick: () => writeNotes(m.id) },
-    h("span", { "aria-hidden": "true" }, "✦"), h("span", { "data-writing": m.id }, writingText(m.id) ?? c.writeNotes.label)) : null,
+    m.status === "ready" ? shareButton(m) : null,
     more);
+}
+
+// The tab bar's end: Rewrite on the summary, Stop while it records.
+function tabsEnd(m, live) {
+  if (live && m.status === "recording" && !m.finishing) {
+    return h("div", { class: "tabs-end" },
+      h("button", { type: "button", class: "btn btn-quiet small stop-btn", title: "Stop recording",
+        onclick: (e) => stopRecording(m.id, e.currentTarget) },
+      h("span", { class: "stop-mark", "aria-hidden": "true" }), "Stop"));
+  }
+  if (state.tab !== "notes" || m.status !== "ready" || !m.notes) return null;
+  const c = meetingCommands(m);
+  return h("div", { class: "tabs-end" },
+    h("button", { type: "button", class: "btn btn-quiet small rewrite-btn", title: `${c.writeNotes.label} (${c.writeNotes.shortcut})`,
+      disabled: state.writing.has(m.id) || !c.writeNotes.enabled, onclick: () => writeNotes(m.id) },
+    h("span", { "aria-hidden": "true" }, "↻ "), h("span", { "data-writing": m.id }, writingText(m.id) ?? "Rewrite")));
 }
 
 function playButton() {
@@ -777,8 +805,7 @@ function renderMeeting() {
   const head = h("header", { class: "head" },
     h("div", { class: "head-text" },
       renderTitle(m),
-      dateLine(m, start),
-      renderEventLink(m),
+      dateLine(m, start, color),
       live && recordingLine(m, state.recording) ? h("div", { class: "recorded" }, recordingLine(m, state.recording)) : null,
       mutedPill(mutedIn(m, state.recording)),
       unfollowedHint(muteUnfollowed(m, state.recording)),
@@ -789,7 +816,6 @@ function renderMeeting() {
       failureLine(m),
       audioHints(m, state.recording).map((text) => h("div", { class: "audio-hint" }, text))),
     meetingToolbar(m),
-    peopleRow(m),  // the header's whole width, under the toolbar too
   );
 
   // While it records, a wide window has the live assistant beside the meeting; a narrow one in its Ask tab.
@@ -797,26 +823,29 @@ function renderMeeting() {
   const tabList = meetingTabs(m, { ask: live && !side });
   if (!tabList.includes(state.tab)) state.tab = "transcript";
   // Summary: what the language model wrote (✦, as on Write notes); Notes: mine.
-  const tabs = h("div", { class: "tabs", role: "tablist" },
-    tabList.map((t) => h("button", {
-      class: "tab", role: "tab", "aria-selected": String(state.tab === t),
-      title: t === "notes" ? "AI generated: the language model wrote this from the transcript" : null,
-      onclick: () => { setTab(t); renderMeeting(); saveHere(); },
-    }, h("span", { class: "tab-label" }, TAB_LABELS[t]),
-    t === "notes" ? h("span", { class: "tab-ai", "aria-hidden": "true" }, "✦") : null)));
+  // The tabs stay at the top while the page scrolls; on their right what belongs to the tab shown: Rewrite on the
+  // summary, Stop while it records.
+  const tabs = h("div", { class: "tabs-bar" },
+    h("div", { class: "tabs", role: "tablist" },
+      tabList.map((t) => h("button", {
+        class: "tab", role: "tab", "aria-selected": String(state.tab === t), "data-tab": t,
+        title: t === "notes" ? "AI generated: the language model wrote this from the transcript" : null,
+        onclick: () => { setTab(t); renderMeeting(); saveHere(); },
+      }, h("span", { class: "tab-label" }, TAB_LABELS[t]),
+      t === "notes" ? h("span", { class: "tab-ai", "aria-hidden": "true" }, "✦") : null))),
+    tabsEnd(m, live));
 
   const body = state.tab === "notes" ? renderNotes(m, color) : state.tab === "mine" ? myNotes(m)
-    : state.tab === "coach" ? renderCoach(m) : state.tab === "ask" ? liveAskTab(m) : renderTranscript(m, color);
+    : state.tab === "coach" ? renderCoach(m) : state.tab === "ask" ? liveAskTab(m)
+      : state.tab === "timeline" ? renderTimeline(m, color) : renderTranscript(m, color);
 
   const page = h("article", { class: side ? "meeting live side" : live ? "meeting live" : "meeting" }, head,
     livePanel(m, side),
-    renderNeedsStrip(m),
     renderStopQuestion(m),
     renderCutSuggestion(m),
     renderSilenceSuggestion(m),
     renderSharedSuggestion(m),
     renderSharedAsk(m),
-    m.status === "ready" || m.transcript.length ? renderRibbon(m, color) : null,
     tabs,
     body,
     aboutSection(m));
@@ -1009,6 +1038,8 @@ const ICONS = {
   notionUpload: "M12 15V4M8 8l4-4 4 4M5 20h14",
   shared: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c0-3 3-5 6-5s6 2 6 5M14.5 15.3A6.5 6.5 0 0 1 16 15c3 0 6 2 6 5",
   report: "M5 21V4M5 4h12l-2 4 2 4H5",
+  mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  nextSteps: "M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M4 20h16",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   deleteAudio: "M4 9h4l5-4v14l-5-4H4zM16 9l5 6M21 9l-5 6",
 };
@@ -1057,13 +1088,13 @@ const ACTIONS = tracked("meeting", {
   trash: (m, from) => trashMeeting(m, from),
 });
 
-// The ⋯ menu, grouped by intent: Organize | Transcript & Review | Export & Share | Danger.
+// The ⋯ menu, grouped by intent: Organize | Transcript & Review | Report | Danger. Sharing is in Share ▾.
 const MENU_ORDER = [
   "rename", "changeEvent", "addToSeries", "leaveSeries", "forgetSeries", "forgetLinkedSeries", "joinPrevious", "joinNext", "split",
   null,
   "transcribe", "speakersAgain", "shared", "localOnly", "reviewAgain",
   null,
-  "export", "markdown", "notionOpen", "notionUpload", "report",
+  "report",
   null,
   "deleteAudio", "trash",
 ];
@@ -1131,8 +1162,14 @@ function startSplit() {
 
 // The cut bar above the line at ``at``; the lines from there on dim.
 function openCut(at) {
+  // Review's sheet has no transcript: the cut is made on the meeting's page.
+  if (state.view === "review" && state.meeting) {
+    const id = state.meeting.id;
+    openMeeting(id, at, { tab: "transcript" }).then(() => { if (state.meeting?.id === id) openCut(at); });
+    return;
+  }
   state.cutAt = at;
-  if (state.view !== "review") setTab("transcript");
+  setTab("transcript");
   renderMeeting();
   const bar = document.querySelector("#main .cut-bar");
   bar?.scrollIntoView({ block: "nearest" });
@@ -1509,6 +1546,41 @@ async function meetingProjectBack(id, token, pid) {
 
 const laneGroup = (label) => document.querySelector(`.lane-group[data-label="${CSS.escape(label)}"]`);
 const laneTurns = (label) => [...document.querySelectorAll(`.turn[data-label="${CSS.escape(label)}"]`)];
+
+// The Timeline tab: the summary's chapters over who spoke when, the voices to name, the invitees who didn't speak,
+// and the chapters with what each was about.
+function renderTimeline(m, color) {
+  const chapters = chaptersOf(m);
+  const ribbon = renderRibbon(m, color);
+  if (chapters.length) ribbon.insertBefore(chapterLane(m, chapters), ribbon.querySelector(".lane-group"));
+  const wrap = h("section", { class: "timeline" }, ribbon, inviteesRow(m));
+  const people = meetingPeople(m);
+  if (chapters.length) {
+    wrap.append(h("section", { class: "chapters", "aria-label": "Chapters" }, h("h2", {}, "Chapters"),
+      chapters.map((c) => h("div", { class: "chapter" },
+        m.has_audio ? timeChip(c.start) : h("span", { class: "time-chip static" }, clock(c.start)),
+        h("div", { class: "chapter-text" }, h("div", { class: "chapter-title" }, c.heading),
+          c.points[0] ? h("p", { class: "chapter-gist" }, withNames(c.points[0].text, people)) : null)))));
+  } else if (m.status === "ready" && m.notes?.sections?.length) {
+    wrap.append(h("p", { class: "meta chapters-hint" }, "Summaries written from now on have chapters: Rewrite the summary to get them here."));
+  }
+  return wrap;
+}
+
+// The chapters as a lane over the speakers' lanes, on the same time axis; a chapter plays from its start.
+function chapterLane(m, chapters) {
+  const duration = m.duration || Math.max(1, ...m.transcript.map((t) => t.end));
+  return h("div", { class: "lane chapter-lane" },
+    h("div", { class: "who" }, h("span", { class: "chapter-lane-label" }, "Chapters")),
+    h("div", { class: "chapter-track" }, chapters.map((c) => h("button", { type: "button", class: "chapter-seg",
+      style: `left:${(100 * c.start) / duration}%;width:${(100 * (c.end - c.start)) / duration}%`,
+      title: `${c.heading} · ${clock(c.start)}`, onclick: () => seek(c.start, true) }, c.heading))),
+    h("span", { class: "more-gap", "aria-hidden": "true" }));
+}
+
+// "▶ 7:02": plays from there.
+const timeChip = (at) => h("button", { type: "button", class: "time-chip", title: "Play from here",
+  onclick: (e) => { e.stopPropagation(); seek(at, true); } }, h("span", { "aria-hidden": "true" }, "▶ "), clock(at));
 
 function renderRibbon(m, color) {
   const duration = m.duration || Math.max(1, ...m.transcript.map((t) => t.end));
@@ -2096,8 +2168,6 @@ function renderNotes(m, color) {
   }
   if (state.error) wrap.append(h("p", { class: "notes-empty error" }, state.error));
   if (state.writing.has(m.id)) wrap.append(writingBar(m.id));
-  const tpl = templateRow(m);
-  if (tpl) wrap.append(tpl);
   if (!n) {
     wrap.append(h("div", { class: "notes-empty" },
       h("p", {}, "No summary for this meeting yet."),
@@ -2133,51 +2203,56 @@ function renderNotes(m, color) {
           s.mine ? youMark() : null);
         }))) : null));
   }
-  if (m.status === "ready") wrap.append(followUpsRow(m));
   for (const s of n.sections) {
-    wrap.append(h("h2", {}, s.heading),
+    const at = Number.isFinite(s.start) && m.has_audio ? s.start : null;
+    wrap.append(h("h2", {}, s.heading, at != null ? timeChip(at) : null),
       h("ul", {}, s.points.map((p) => h("li", {}, named(p.text), p.mine ? youMark() : null,
         p.details.length ? h("ul", {}, p.details.map((d) => h("li", {}, named(d)))) : null))));
   }
   return wrap;
 }
 
-// --- follow-ups after a call (#18) ---------------------------------------------------------
+// --- Share: everything that leaves Palaver (#18, #58, #34) --------------------------------------------
 
-// Under the decisions and next steps: Draft Recap Email (a draft in the mail
-// app, Palaver sends nothing) and the next steps into Todoist or Notion, each a
-// button, never automatic. What went where comes from the server; it is asked
-// again when the notes or "Keep on This Mac" change.
-function followUpsRow(m) {
-  const sig = JSON.stringify([m.notes?.next_steps, m.local_only, m.calendar?.title]);
-  const known = state.followUps.get(m.id);
-  if (known?.sig !== sig && !known?.loading) loadFollowUps(m.id, sig);
-  const f = known?.data;
-  const row = h("div", { class: "follow-ups", id: "follow-ups", "aria-label": "Follow-ups" },
-    h("button", { type: "button", class: "btn btn-quiet small", title: f ? recapTitle(f.recap_to) : null,
-      onclick: (e) => draftRecap(m, e.currentTarget) }, "Draft Recap Email"));
-  if (!f) return row;
-  const ready = (f.targets || []).filter((t) => !t.problem);
-  for (const t of ready) {
-    const b = followUpButton(f, t, state.followUpsOthers);
-    row.append(h("button", { type: "button", class: "btn btn-quiet small", "data-target": t.id, disabled: b.disabled,
-      title: b.title, onclick: (e) => sendFollowUps(m, t, e.currentTarget) }, b.label));
-  }
-  const steps = f.steps || [];
-  const others = steps.some((s) => !s.mine);
-  if (ready.length && others && !f.local_only) {
-    row.append(h("label", { class: "follow-ups-others meta" },
-      h("input", { type: "checkbox", checked: state.followUpsOthers,
-        onchange: (e) => { state.followUpsOthers = e.target.checked; refreshFollowUpsRow(m.id); } }),
-      " Include others' next steps"));
-  }
-  if (f.local_only && ready.length) {
-    row.append(h("span", { class: "meta" }, "Kept on this Mac: next steps don't go to Todoist or Notion."));
-  } else if (!ready.length && steps.length) {
-    row.append(h("a", { class: "meta link", href: "#/settings/follow-ups" }, "Next steps to Todoist or Notion…"));
-  }
-  return row;
+// Share ▾ on a finished meeting: Draft Recap Email (a draft in the mail app, Palaver sends nothing), the next steps
+// into Todoist or Notion (each asked for, never automatic), Export, Markdown and Notion. What went where comes from
+// the server, asked again when the notes or "Keep on This Mac" changed.
+function shareButton(m) {
+  const button = h("button", { type: "button", class: "tbtn share-btn", "aria-haspopup": "menu",
+    onclick: () => openShareMenu(m, button) }, "Share", h("span", { "aria-hidden": "true" }, " ▾"));
+  return button;
 }
+
+async function openShareMenu(m, button) {
+  const sig = JSON.stringify([m.notes?.next_steps, m.local_only, m.calendar?.title]);
+  if (state.followUps.get(m.id)?.sig !== sig) await busy(button, loadFollowUps(m.id, sig));
+  if (!button.isConnected) return;
+  const f = state.followUps.get(m.id)?.data;
+  const items = [{ label: "Draft Recap Email", icon: icon(ICONS.mail), run: () => draftRecap(m, button) }];
+  const ready = (f?.targets || []).filter((t) => !t.problem);
+  const steps = f?.steps || [];
+  if (f?.local_only && ready.length) {
+    items.push({ label: "Kept on this Mac: next steps stay here", icon: icon(ICONS.localOnly), disabled: true, run: () => {} });
+  } else {
+    for (const t of ready) {
+      const b = followUpButton(f, t, state.followUpsOthers);
+      items.push({ label: b.label, icon: icon(ICONS.nextSteps), disabled: b.disabled, run: () => sendFollowUps(m, t, button) });
+    }
+    if (ready.length && steps.some((x) => !x.mine)) {
+      items.push({ label: "Include Others' Next Steps", icon: state.followUpsOthers ? "✓" : "",
+        run: () => { state.followUpsOthers = !state.followUpsOthers; openShareMenu(m, button); } });
+    }
+    if (!ready.length && steps.length) {
+      items.push({ label: "Next Steps to Todoist or Notion…", icon: icon(ICONS.nextSteps),
+        run: () => { location.hash = "#/settings/follow-ups"; } });
+    }
+  }
+  const c = meetingCommands(m);
+  items.push(null, ...SHARE_ORDER.filter((name) => !c[name].hidden).map((name) => ({
+    label: c[name].label, disabled: !c[name].enabled, icon: icon(ICONS[name]), run: () => ACTIONS[name](m, button) })));
+  menu(items, button, { title: "Share" });
+}
+const SHARE_ORDER = ["export", "markdown", "notionOpen", "notionUpload"];
 
 async function loadFollowUps(id, sig) {
   const known = state.followUps.get(id);
@@ -2189,13 +2264,6 @@ async function loadFollowUps(id, sig) {
     state.followUps.set(id, { sig, data: known?.data });  // asked again with the next change
     return;
   }
-  refreshFollowUpsRow(id);
-}
-
-function refreshFollowUpsRow(id) {
-  const m = state.meeting;
-  if (m?.id !== id || !onPage(id)) return;
-  $("#follow-ups")?.replaceWith(followUpsRow(m));
 }
 
 async function draftRecap(m, button) {
@@ -2219,7 +2287,6 @@ async function sendFollowUps(m, t, button) {
     const known = state.followUps.get(m.id);
     if (known) state.followUps.set(m.id, { ...known, sig: null });  // some may have gone: ask again
   }
-  refreshFollowUpsRow(m.id);
 }
 
 // On what came from the user's own notes (#44).
@@ -2399,7 +2466,7 @@ function liveAskTab(m) {
 if (typeof ResizeObserver !== "undefined" && $("#main")) {
   new ResizeObserver(() => {
     const page = $("#main .meeting.live");
-    if (page && page.classList.contains("side") !== liveSide()) renderMeeting();
+    if (page && state.meeting && page.classList.contains("side") !== liveSide()) renderMeeting();
   }).observe($("#main"));
 }
 
@@ -2416,15 +2483,20 @@ function fillCoachLive(el, m) {
       h("div", { class: "coach-line" },
         h("span", { class: "coach-status" }),
         h("div", { class: "coach-actions" },
+          h("span", { class: "coach-label" }, "Coach, suggest:"),
           h("button", { type: "button", class: "btn small primary coach-ask-answer",
+            title: "An answer to what was just asked, from the transcript so far",
             onclick: () => askNextQuestion(m.id, false, "answer") }),
-          h("button", { type: "button", class: "btn small coach-ask", onclick: () => askNextQuestion(m.id) })),
+          h("button", { type: "button", class: "btn small coach-ask", title: "A good question to ask next",
+            onclick: () => askNextQuestion(m.id) })),
         h("span", { class: "coach-reason" })),
       h("div", { class: "coach-answer" }));
   }
   const [line, answer] = el.children;
-  const [status, actions, reason] = line.children;
-  const [answerBtn, button] = actions.children;
+  const status = line.querySelector(".coach-status");
+  const reason = line.querySelector(".coach-reason");
+  const answerBtn = line.querySelector(".coach-ask-answer");
+  const button = line.querySelector(".coach-ask");
   const c = liveCoachFor(state.liveCoach, m);
   const share = c?.talk?.share;
   status.replaceChildren(...(c ? [
@@ -3210,92 +3282,6 @@ async function writeNotes(id) {
   }
 }
 
-// --- note templates (#13) ---------------------------------------------------------
-
-// Where the meeting's template comes from, said on the picker.
-const TEMPLATE_FROM = {
-  meeting: "You chose it for this meeting",
-  notes: "These notes were written with it",
-  series: "Remembered for this series",
-  title: "Picked by the calendar title",
-  default: "No other template fits this meeting",
-};
-
-// "Template: Interview ▾" beside the notes: choosing another remembers it for this meeting and writes the notes
-// again. Notes written with another template than the next ones would be say so, never silently.
-function templateRow(m) {
-  const t = m.template;
-  if (!t || m.status !== "ready") return null;
-  const picker = h("button", { type: "button", class: "btn btn-quiet small template-picker", "aria-haspopup": "menu",
-    "aria-expanded": "false", title: TEMPLATE_FROM[t.from] || null, disabled: state.writing.has(m.id),
-    onclick: (e) => openTemplateMenu(m, e.currentTarget) }, `Template: ${t.name}`, h("span", { "aria-hidden": "true" }, " ▾"));
-  const other = m.notes && m.notes_template && m.notes_template.id !== t.id
-    ? h("span", { class: "meta template-other" }, `This summary was written with ${m.notes_template.name}.`) : null;
-  return h("div", { class: "template-row" }, picker, other, templateAsk(m));
-}
-
-async function loadNoteTemplates() {
-  state.noteTemplates = await api("/api/note-templates");
-  return state.noteTemplates;
-}
-
-async function openTemplateMenu(m, button) {
-  let list;
-  try {
-    list = await busy(button, loadNoteTemplates());
-  } catch (err) {
-    errorToast(`The templates could not be loaded: ${err.message}`);
-    return;
-  }
-  if (!button.isConnected) return;
-  menu([...list.templates.map((t) => ({ label: t.name, icon: t.id === m.template.id ? "✓" : "",
-    run: () => chooseTemplate(m.id, t) })),
-  null, { label: "Edit Templates…", run: () => openSettings("push", "templates") }], button, { title: "Note template" });
-}
-
-// The template for this meeting, then its notes written again with it.
-async function chooseTemplate(id, t) {
-  usage.count("action", "meeting.template");
-  let m;
-  try {
-    m = await api(`/api/meetings/${encodeURIComponent(id)}/template`, { template: t.id });
-  } catch (err) {
-    errorToast(`The template was not changed: ${err.message}`, { action: { label: "Try again", run: () => chooseTemplate(id, t) } });
-    return;
-  }
-  if (state.meeting?.id === id) state.meeting = m;
-  // A meeting of a calendar series: asked beside the picker whether its next meetings use it too.
-  state.templateAsk = m.template.series.can && m.template.series.template !== t.id ? id : null;
-  writeNotes(id);
-}
-
-function templateAsk(m) {
-  const t = m.template;
-  if (state.templateAsk !== m.id || !t.series.can || t.series.template === t.id) return null;
-  return h("span", { class: "template-ask" }, `Use ${t.name} for every meeting of “${titleOf(m)}”? `,
-    h("button", { type: "button", class: "btn small", onclick: (e) => templateForSeries(m, e.currentTarget) }, "Use for this series"),
-    " ",
-    h("button", { type: "button", class: "btn btn-quiet small", onclick: () => { state.templateAsk = null; renderMeeting(); } },
-      "Just this meeting"));
-}
-
-async function templateForSeries(m, button) {
-  const template = m.template.id;
-  let r;
-  try {
-    r = await working(button, api(`/api/meetings/${encodeURIComponent(m.id)}/template`, { template, series: true }));
-  } catch (err) {
-    errorToast(`Not remembered: ${err.message}`, { action: { label: "Try again", run: () => templateForSeries(m, button) } });
-    return;
-  }
-  state.templateAsk = null;
-  state.noteTemplates = null;  // Settings lists the series: loaded again when shown
-  // Only the template: the notes may be being written meanwhile, and their answer brings the rest.
-  if (state.meeting?.id === m.id) state.meeting = { ...state.meeting, template: r.template };
-  if (state.view === "meetings" && state.meeting?.id === m.id) renderMeeting();
-  toast(`The next meetings of “${titleOf(m)}” use ${r.template.name}`, { short: true });
-}
-
 async function loadNames() {
   state.names = await api("/api/names").catch(() => []);
   let list = $("#names");
@@ -3425,7 +3411,7 @@ function renderPeople() {
       if (q && !orgMatch && !p.name.toLowerCase().includes(q)) cell.hidden = true;
       return cell;
     });
-    const wrap = h("div", { "data-org-group": "1", "data-org-name": orgLabel, hidden: q && cards.every((c) => c.hidden) },
+    const wrap = h("div", { "data-org-group": "1", "data-org-name": orgLabel, hidden: !!q && cards.every((c) => c.hidden) },
       h("div", { class: "org-head" },
         // The field as wide as its name: a hidden copy of the text beside it sets the width.
         o ? h("h2", { class: "fits", "data-value": o.name }, h("input", { class: "cell-input org-input", value: o.name, size: 1, spellcheck: "false",
@@ -3903,7 +3889,10 @@ function renderProjects() {
       h("ul", { class: "appearances" }, p.meetings.map((x) => projectMeeting(p, x)))));
   }
   if (!d.projects.length) {
-    page.append(h("p", { class: "notes-empty" }, "No projects yet. Add one above, or let the model sort your meetings."));
+    page.append(h("div", { class: "notes-empty" }, h("p", {}, "No projects yet. Add one above, or let the model sort your meetings."),
+      d.unsorted.length ? h("button", { class: "btn", disabled: modelBusy,
+        onclick: () => askModel("/api/projects/suggest", "The meetings were not sorted", "Meetings sorted into projects") },
+      modelBusy ? "Sorting…" : `Sort my ${d.unsorted.length} meetings`) : null));
   }
   $("#main").replaceChildren(page);
   for (const t of document.querySelectorAll(".description-input")) autoGrow({ target: t });
@@ -4201,8 +4190,7 @@ async function openCoach(how = "push") {
 
 // A meeting of the coach's page opens on its Coach tab.
 function openCoachOf(id) {
-  setTab("coach");
-  openMeeting(id);
+  openMeeting(id, undefined, { tab: "coach" });
 }
 
 // --- the coach's statistics (#43): stat tiles, charts drawn as SVG in the page, highlights and topics ---------------
@@ -4545,11 +4533,11 @@ async function changeGlossary(path, body, failed, after, { retry, from } = {}) {
   } catch (err) {
     errorToast(`${failed}: ${err.message}`,
       { action: { label: "Try again", run: retry || (() => changeGlossary(path, body, failed, after, { from })) } });
-    after();  // a field shows what is saved again
+    after?.();  // a field shows what is saved again
     return null;
   }
   state.glossary = { terms: d.terms, suggestions: d.suggestions };
-  after();
+  after?.();  // none while a second change follows (a card's unticked spellings): that one re-renders
   return d;
 }
 
@@ -5228,7 +5216,7 @@ async function openReview(at = 0, how = "push", id = null) {
     if (state.meeting?.id !== m.id) {
       audio.pause();
       audio.src = m.has_audio ? `/api/meetings/${encodeURIComponent(m.id)}/audio?track=mix` : "";
-      $("#player").hidden = !m.has_audio;
+      $("#player").hidden = true;  // until it plays
       $("#duration").textContent = clock(m.duration);
       $("#scrub").max = m.duration || 1;
     }
@@ -5627,8 +5615,7 @@ function renderReview() {
       h("span", { class: "meta" }, `Review · ${state.reviewAt + 1} of ${state.review.length}`),
       h("span", { class: "spacer" }),
       h("button", { type: "button", class: "btn btn-quiet small", onclick: () => openMeeting(m.id) }, "Open meeting"),
-      more,
-      h("button", { type: "button", class: "btn btn-quiet small", disabled: state.reviewSaving, onclick: () => finishReview(false) }, "Skip")),
+      more),
     renderCutSuggestion(m),
     renderSilenceSuggestion(m));
   if (state.error) page.append(h("p", { class: "error" }, state.error));
@@ -5847,8 +5834,9 @@ function renderReview() {
   const hasMore = state.review.length > 1;
   page.append(h("section", { class: "need-card review-sheet" },
     h("div", { class: "need-head" },
-      h("div", { class: "need-head-top" },
-        h("button", { type: "button", class: "link need-meeting", onclick: () => openMeeting(m.id) }, title),
+      // The page's heading: a click opens the meeting, Rename… in ⋯ makes it the field (showTitle finds it in .head).
+      h("div", { class: "need-head-top head" },
+        renderTitle(m),
         whenParts.length ? h("span", { class: "need-when" }, whenParts.join(" · ")) : null),
       m.notes?.summary ? h("p", { class: "need-summary" }, m.notes.summary) : null),
     rows.length ? h("div", { class: "need-rows" }, ...rows)
@@ -5856,7 +5844,7 @@ function renderReview() {
         h("span", { class: "need-row-why" }, "Nothing open — ready to mark reviewed."))),
     h("div", { class: "need-foot" },
       h("button", { type: "button", class: "btn btn-quiet small", disabled: state.reviewSaving,
-        onclick: () => finishReview(false) }, hasMore ? "Skip meeting" : "Open meeting"),
+        onclick: () => finishReview(false) }, hasMore ? "Skip meeting" : "Skip for now"),
       h("button", { type: "button", class: "btn confirm", disabled: state.reviewSaving,
         onclick: (e) => commitReviewSheet(e.currentTarget) },
       state.reviewSaving ? "Saving…" : hasMore ? "Looks good, next →" : "Looks good ✓"))));
@@ -5975,6 +5963,10 @@ function updatePlayhead() {
 
 audio.addEventListener("timeupdate", updatePlayhead);
 audio.addEventListener("play", updatePlayhead);
+// The player bar comes with the first Play of a meeting, not before.
+audio.addEventListener("play", () => {
+  if (state.meeting?.has_audio && (state.view === "meetings" || state.view === "review")) $("#player").hidden = false;
+});
 audio.addEventListener("pause", updatePlayhead);
 const SPEEDS = [1, 1.25, 1.5, 2];
 let speedIdx = 0;
@@ -6249,13 +6241,16 @@ function setupCard() {
 // a time, each at #/settings/<pane> (a notification or a button opens the one meant).
 function renderSettings() {
   const pane = settingsPane(state.settingsPane);
-  const nav = h("nav", { class: "settings-nav", "aria-label": "Settings" }, SETTINGS_PANES.map(([id, label]) => {
-    const flag = settingsFlag(id);
-    return h("a", { href: `#/settings/${id}`, class: "settings-nav-item", "data-pane": id,
-      "aria-current": id === pane ? "page" : false,
-      onclick: (e) => { e.preventDefault(); openSettings("push", id); } },
-    h("span", {}, label), flag ? h("span", { class: "settings-flag", title: flag, "aria-label": flag }) : null);
-  }));
+  const labels = new Map(SETTINGS_PANES);
+  const nav = h("nav", { class: "settings-nav", "aria-label": "Settings" }, SETTINGS_GROUPS.flatMap(([group, ids]) => [
+    h("h3", { class: "settings-nav-group" }, group),
+    ...ids.map((id) => {
+      const flag = settingsFlag(id);
+      return h("a", { href: `#/settings/${id}`, class: "settings-nav-item", "data-pane": id,
+        "aria-current": id === pane ? "page" : false,
+        onclick: (e) => { e.preventDefault(); openSettings("push", id); } },
+      h("span", {}, labels.get(id)), flag ? h("span", { class: "settings-flag", title: flag, "aria-label": flag }) : null);
+    })]));
   const page = h("article", { class: "meeting settings" }, h("h1", {}, "Settings"),
     state.error ? h("p", { class: "error" }, state.error) : null,
     h("div", { class: "settings-layout" }, nav, h("div", { class: "settings-pane", "data-pane": pane }, settingsContent(pane))));
@@ -6306,7 +6301,6 @@ function settingsContent(pane) {
     case "notifications": return [notificationsSection()];
     case "transcription": return state.tr ? renderTranscription(state.tr) : [];
     case "language-model": return state.lm ? renderLanguageModel(state.lm) : [];
-    case "templates": return renderTemplatesPane();
     case "follow-ups": return followUpsPane();
     case "search": return s ? [
       h("h2", {}, "Search"),
@@ -6876,117 +6870,6 @@ function renderLanguageModel(lm) {
     ...lm.providers.map(providerCard),
     accessLogCard(lm),
   ];
-}
-
-// --- settings: note templates (#13) ---------------------------------------------------
-
-// What Default does, as the built-in ones say what they do.
-const DEFAULT_TEMPLATE_TEXT = "The notes as Palaver always writes them: the topics in the order they came up, "
-  + "decisions, and next steps with their owners.";
-
-// The built-in templates with their instructions (read-only), the user's own to add, edit and delete, and the
-// calendar series a template is remembered for. Loaded when the pane opens.
-function renderTemplatesPane() {
-  const list = state.noteTemplates;
-  if (!list) {
-    // Once: a failure says so and is not asked again on every render.
-    if (!state.templatesLoading && !state.templatesError) {
-      state.templatesLoading = true;
-      loadNoteTemplates().catch((err) => { state.templatesError = `The templates could not be loaded: ${err.message}`; })
-        .finally(() => { state.templatesLoading = false; templatesPage(); });
-    }
-    return [h("h2", {}, "Note Templates"), state.templatesError ? h("p", { class: "error" }, state.templatesError) : null];
-  }
-  const builtin = list.templates.filter((t) => t.builtin);
-  const own = list.templates.filter((t) => !t.builtin);
-  return [
-    h("h2", {}, "Note Templates"),
-    h("div", { class: "gloss-card settings-card" },
-      h("p", { class: "meta" }, "A template says which sections a meeting's notes have and what the next steps focus on. "
-        + "Palaver picks one for each meeting: the one you chose for it, the one its notes were written with, the one "
-        + "remembered for its calendar series, or the one its calendar title asks for (1:1, Interview, Stand-up or Daily, "
-        + "Workshop or Retro, Customer or Kundentermin); otherwise Default. Choose another above a meeting's summary."),
-      state.templatesError ? h("p", { class: "error", role: "alert" }, state.templatesError) : null),
-    h("h3", {}, "Built in"),
-    ...builtin.map((t) => h("div", { class: "gloss-card settings-card template-card", "data-template": t.id },
-      h("h4", { class: "lm-title" }, t.name),
-      h("p", { class: "meta template-instructions" }, t.instructions || DEFAULT_TEMPLATE_TEXT))),
-    h("h3", {}, "Your templates"),
-    ...own.map((t) => ownTemplateCard(t)),
-    ownTemplateCard(null),
-    list.series.length ? h("h3", {}, "Calendar series") : null,
-    list.series.length ? h("div", { class: "gloss-card settings-card" },
-      ...list.series.map((s) => h("div", { class: "lm-row template-series" },
-        h("span", {}, `“${s.title || "A recurring meeting"}”: ${s.template_name}`),
-        h("button", { type: "button", class: "btn small", onclick: (e) => forgetTemplateSeries(s, e.currentTarget) }, "Forget")))) : null,
-  ];
-}
-
-const templatesPage = () => { if (state.view === "settings" && settingsPane(state.settingsPane) === "templates") renderSettings(); };
-
-// A template of the user's (null: a new one): its name and instructions, saved or deleted.
-// What is typed is kept as a draft until it is saved: a refused save shows why without losing it.
-function ownTemplateCard(t) {
-  const key = t ? t.id : "new";
-  const draft = state.templateDrafts[key] || {};
-  const typed = (field) => (e) => { state.templateDrafts[key] = { ...state.templateDrafts[key], [field]: e.target.value }; };
-  const name = h("input", { class: "lm-input", value: draft.name ?? t?.name ?? "", maxlength: "60",
-    placeholder: t ? "" : "Board meeting", "aria-label": t ? `Name of ${t.name}` : "Name of the new template",
-    oninput: typed("name") });
-  const text = h("textarea", { class: "lm-input template-text", rows: "4", oninput: typed("instructions"),
-    placeholder: t ? "" : "Sections: one per agenda item, with what was decided. Next steps: owners and dates.",
-    "aria-label": t ? `Instructions of ${t.name}` : "Instructions of the new template" }, draft.instructions ?? t?.instructions ?? "");
-  const save = (button) => (t ? saveTemplate(t, name.value, text.value, button) : addTemplate(name.value, text.value, button));
-  return h("div", { class: "gloss-card settings-card template-card", "data-template": key },
-    t ? null : h("h4", { class: "lm-title" }, "New template"),
-    lmField("Name", name),
-    lmField("Instructions for the notes", text),
-    h("div", { class: "lm-actions" },
-      h("button", { type: "button", class: "btn small", onclick: (e) => save(e.currentTarget) }, t ? "Save" : "Add Template"),
-      t ? h("button", { type: "button", class: "btn btn-quiet small", onclick: (e) => deleteTemplate(t, e.currentTarget) }, "Delete") : null));
-}
-
-// A change to the templates; the pane shows them as they are then. ``failed``: what the error says first.
-async function changeTemplates(path, body, failed, button) {
-  try {
-    state.noteTemplates = await working(button, api(path, body));
-    state.templatesError = null;
-    return state.noteTemplates;
-  } catch (err) {
-    state.templatesError = `${failed}: ${err.message}`;
-    return null;
-  } finally {
-    templatesPage();
-  }
-}
-
-async function addTemplate(name, instructions, button) {
-  state.templateDrafts.new = { name, instructions };
-  if (await changeTemplates("/api/note-templates", { name, instructions }, "Not added", button)) {
-    delete state.templateDrafts.new;
-    templatesPage();
-    toast(`${name.trim()} added`, { short: true });
-  }
-}
-
-async function saveTemplate(t, name, instructions, button) {
-  state.templateDrafts[t.id] = { name, instructions };
-  if (await changeTemplates(`/api/note-templates/${encodeURIComponent(t.id)}`, { name, instructions }, "Not saved", button)) {
-    delete state.templateDrafts[t.id];
-    templatesPage();
-    toast("Saved", { short: true });
-  }
-}
-
-// Undo adds it again (meetings that chose it, and its series, pick another one meanwhile).
-async function deleteTemplate(t, button) {
-  if (!await changeTemplates(`/api/note-templates/${encodeURIComponent(t.id)}`, { delete: true }, "Not deleted", button)) return;
-  remember(`${t.name} deleted`, () => changeTemplates("/api/note-templates", { name: t.name, instructions: t.instructions },
-    "Not added again"));
-}
-
-async function forgetTemplateSeries(s, button) {
-  await changeTemplates("/api/note-templates/series", { series: s.series }, "Not forgotten", button);
 }
 
 // --- settings: follow-ups (#18) ---------------------------------------------------
@@ -7667,7 +7550,7 @@ function recommendedStep(p, next) {
   const { primary, secondary } = stepButtons(recs, setup.picks);
   const autostart = h("input", { type: "checkbox", role: "switch", class: "switch-input", "data-key": "autostart",
     onchange: (e) => { setup.autostart = e.target.checked; } });
-  autostart.checked = setup.autostart ?? p.storage.autostart ?? true;
+  autostart.checked = setup.autostart ?? autostartDefault(p);
   const share = h("input", { type: "checkbox", role: "switch", class: "switch-input", "data-key": "share_usage",
     onchange: (e) => { setup.shareUsage = e.target.checked; } });
   share.checked = setup.shareUsage ?? !!p.usage?.share_usage;
@@ -7715,8 +7598,11 @@ function recommendedStep(p, next) {
 
 // The package's one click: the settings, login start, then the downloads they
 // need. Stays on the step when the models can't download yet (disk).
+// Start at login: on, as recommended, on a first setup; once set up, as it is now (a setup run again keeps it off).
+const autostartDefault = (p) => (p.state?.done ? !!p.storage?.autostart : true);
+
 async function applyRecommended(changes, button, next) {
-  const want = setup.autostart ?? setup.page.storage.autostart ?? true;
+  const want = setup.autostart ?? autostartDefault(setup.page);
   try {
     await working(button, (async () => {
       if (Object.keys(changes).length) await api("/api/setup/apply", { changes });
@@ -8049,8 +7935,11 @@ async function openMeetingsList(how = "push") {
   const here = leaveMeeting("meetings", "#/meetings", how);
   if (movedOn(here)) return;
   if (window.matchMedia("(max-width: 760px)").matches && state.meetings.length) setShowList(true);
-  $("#main").replaceChildren(h("div", { class: "empty" },
-    state.meetings.length ? "Pick a meeting on the left." : "No recordings yet. Meetings appear here when a call ends."));
+  const newest = state.meetings.find((x) => x.status !== "recording") || state.meetings[0];
+  $("#main").replaceChildren(h("div", { class: "empty" }, newest
+    ? [h("p", {}, "Pick a meeting on the left."),
+      h("button", { type: "button", class: "btn", onclick: () => openMeeting(newest.id) }, `Open the newest: ${titleOf(newest)}`)]
+    : "No recordings yet. Meetings appear here when a call ends."));
 }
 
 async function openToday(how = "push") {
@@ -8143,8 +8032,6 @@ function liveNowCard(first = false) {
   return h("section", { class: `live-now${appears ? " new" : ""}`, "aria-label": "Live now" },
     h("div", { class: "live-now-head" },
       m.finishing ? h("span", { class: "pill" }, "Finishing") : h("span", { class: "pill live-badge" }, "Live now"),
-      h("span", { class: "meta" }, [start ? `since ${timeFmt.format(start)}` : null,
-        m.live?.until ? `transcribed up to ${clock(m.live.until)}` : null].filter(Boolean).join(" · ")),
       h("div", { class: "live-now-actions" },
         h("button", { type: "button", class: "tbtn", onclick: () => openMeeting(m.id) }, "Open"),
         m.finishing ? h("span", { class: "meta" }, "Stopped, finishing…")
@@ -8152,6 +8039,8 @@ function liveNowCard(first = false) {
             h("span", { class: "stop-mark", "aria-hidden": "true" }), "Stop"))),
     mutedPill(mutedIn(m, state.recording)),
     h("h2", {}, titleOf(m)),
+    h("p", { class: "meta live-now-when" }, [start ? `since ${timeFmt.format(start)}` : null,
+      m.live?.until ? `transcribed up to ${clock(m.live.until)}` : null].filter(Boolean).join(" · ")),
     h("div", { class: "live-speakers" }, m.speakers.map((s) => personToken(s.display || s.name || labelDisplay(s.label),
       color(s.label), { named: !!s.name }))),
     lines.length ? h("div", { class: "live-lines" }, lines.map((t) => h("p", { class: "live-line", style: `--c:${color(t.label)}` },
@@ -8164,8 +8053,7 @@ function nextMeetingCard() {
   const now = new Date();
   const e = state.upcoming.find((x) => new Date(x.end) > now);
   if (!e) {
-    return h("section", { class: "next-meeting quiet", "aria-label": "Next meeting" },
-      h("p", { class: "next-when" }, "Next meeting"), h("p", { class: "lede" }, "Nothing more in your calendar."));
+    return h("section", { class: "next-meeting quiet", "aria-label": "Next meeting", hidden: true });
   }
   const start = new Date(e.start);
   const soon = startsInText(e.start, e.end, now);
@@ -8177,7 +8065,7 @@ function nextMeetingCard() {
 }
 
 function recentSection() {
-  const latest = state.meetings.slice(0, 6);
+  const latest = state.meetings.filter((m) => m.status !== "recording").slice(0, 4);
   return h("section", { class: "recent", "aria-label": "Recent" },
     h("h2", { class: "today-h" }, "Recent"),
     latest.length ? latest.map((m) => meetingItem(m, null, { withDay: true })) : h("p", { class: "lede" }, "No recordings yet."),
@@ -8197,7 +8085,6 @@ function needsSection(first = false) {
   const total = cards.length;
   const idx = total ? ((todayDeckOffset % total) + total) % total : 0;
   const active = cards[idx] || null;
-  const next = total > 1 ? cards[(idx + 1) % total] : null;
   const rest = Math.max(0, total - 1);
   return h("section", { class: "needs", "aria-label": "Needs you" },
     h("div", { class: "today-row" },
@@ -8207,12 +8094,15 @@ function needsSection(first = false) {
     active ? h("div", { class: "need-cards" }, needCard(active, first, rest > 0))
       : h("p", { class: "lede" }, "Nothing waits on you. Finished meetings show up here for a quick check."),
     rest > 0 ? h("div", { class: "need-deck-foot" },
-      h("span", { class: "need-deck-next" },
-        rest === 1 ? `Up next: ${next.meeting.title || fallbackTitle(next.meeting)}`
-          : `Up next: ${next.meeting.title || fallbackTitle(next.meeting)} · +${rest - 1} more`)) : null);
+      h("button", { type: "button", class: "btn btn-quiet small deck-step", "aria-label": "Previous meeting",
+        onclick: () => { todayDeckOffset -= 1; patchNeeds(); } }, "←"),
+      h("span", { class: "need-deck-next" }, `${idx + 1} / ${total}`),
+      h("button", { type: "button", class: "btn btn-quiet small deck-step", "aria-label": "Next meeting",
+        onclick: () => { todayDeckOffset += 1; patchNeeds(); } }, "→")) : null);
 }
 
-function needCard({ meeting, items = [] }, fresh = true, stacked = false) {
+// ``inDialog``: the sheet on the meeting's page ({ close, done }): no way to open the meeting, and done closes it.
+function needCard({ meeting, items = [] }, fresh = true, stacked = false, inDialog = null) {
   const title = meeting.title || fallbackTitle(meeting);
   const start = meeting.start ? new Date(meeting.start) : null;
   const listed = state.meetings.find((x) => x.id === meeting.id);
@@ -8258,11 +8148,14 @@ function needCard({ meeting, items = [] }, fresh = true, stacked = false) {
     h("div", { class: "need-rows" }, ...rows),
     h("div", { class: "need-foot" },
       h("button", { type: "button", class: "btn btn-quiet small",
-        onclick: () => { if (stacked) { todayDeckOffset += 1; patchNeeds(); } else openMeeting(meeting.id); } },
-      stacked ? "Skip meeting" : "Open meeting"),
+        onclick: () => {
+          if (inDialog) inDialog.close();
+          else if (stacked) { todayDeckOffset += 1; patchNeeds(); } else openMeeting(meeting.id);
+        } },
+      inDialog ? "Not now" : stacked ? "Skip meeting" : "Open meeting"),
       h("button", { type: "button", class: "btn confirm",
-        onclick: (e) => answerNeed(card, e.currentTarget, confirmAll) },
-      stacked ? "Looks good, next →" : "Looks good ✓")));
+        onclick: async (e) => { if (await answerNeed(card, e.currentTarget, confirmAll)) inDialog?.done(); } },
+      stacked ? "Looks good, next →" : "Looks good")));
   return card;
 }
 
@@ -8448,7 +8341,7 @@ async function answerNeed(card, control, run) {
     done = await working(control, Promise.resolve().then(run));
   } catch (err) {
     errorToast(`Not saved: ${err.message}`, { action: { label: "Try again", run: () => answerNeed(card, control, run) } });
-    return;
+    return false;
   }
   const key = card.dataset.key;
   if (card.isConnected) await leave(card);
@@ -8460,6 +8353,7 @@ async function answerNeed(card, control, run) {
     if (back) flash(back);
   });
   await afterNeed();
+  return true;
 }
 
 // After an answer or its undo: the list, the review and the needs; Today's cards change one by one (patchNeeds).
@@ -8564,19 +8458,27 @@ async function reviewMeeting(id) {
   await openReview(Math.max(0, state.review.findIndex((x) => x.id === id)));
 }
 
-// The strip at the top of a meeting that needs something: what, and the way to the review.
-function renderNeedsStrip(m) {
+// "● 2 to check" beside Play while the meeting has open questions: a click opens the same sheet as Today's card.
+function needsChip(m) {
   const s = needsOf(m.id);
-  if (!s) return h("div", { class: "needs-strip", hidden: true });
-  // Each part takes you to the control that answers it, on this page.
-  return h("div", { class: "needs-strip", role: "note" },
-    h("span", { class: "needs-dot", "aria-hidden": "true" }),
-    s.lead ? h("b", {}, s.lead) : null,
-    h("span", { class: "needs-parts" }, s.parts.flatMap((text, i) => [i ? h("span", { "aria-hidden": "true" }, " · ") : null,
-      h("button", { type: "button", class: "needs-part", title: "Show it", onclick: () => showNeed(m, s.targets[i]) }, text)]
-      .filter(Boolean))),
-    // Reviewed already: what is new since is answered here, on the page.
-    m.reviewed ? null : h("button", { type: "button", class: "btn small", onclick: () => reviewMeeting(m.id) }, "Review"));
+  if (!s) return h("span", { class: "needs-chip", hidden: true });
+  return h("button", { type: "button", class: "needs-chip", title: s.parts.join(" · "), "aria-haspopup": "dialog",
+    onclick: () => openNeedsSheet(m) },
+  h("span", { class: "needs-dot", "aria-hidden": "true" }), `${s.count} to check`);
+}
+
+// Today's sheet for this meeting in a dialog; without one (Needs you not loaded yet), the first control on the page.
+function openNeedsSheet(m) {
+  const card = state.needs ? needCards(state.needs, Infinity).cards.find((c) => c.meeting.id === m.id) : null;
+  if (!card) {
+    const s = needsOf(m.id);
+    if (s) showNeed(m, s.targets[0]);
+    return;
+  }
+  const d = dialog({ title: "To check", body: [h("div", { class: "need-cards" },
+    needCard(card, false, false, { close: () => d.close(), done: () => { d.close(); refreshTouched([m.id]); } }))],
+  buttons: [] });
+  d.el.classList.add("needs-dialog");
 }
 
 // The control on the meeting page that answers a need (needsSummary's targets).
@@ -8596,6 +8498,10 @@ function needControl(target) {
 // From the strip to the control: scrolled into view, focused, flashed once.
 // A voice folded away as brief unfolds; no event chip to answer opens the picker.
 async function showNeed(m, target) {
+  if ((target.kind === "unnamed" || target.kind === "speaker") && state.tab !== "timeline" && state.view !== "review") {
+    setTab("timeline");
+    renderMeeting();
+  }
   let el = needControl(target);
   if (!el && target.kind === "unnamed" && !state.showBrief) {
     state.showBrief = true;
@@ -8628,8 +8534,8 @@ function showNeeds(before, relist = false) {
     patchNeeds();
     patchToday();  // Recent's dots
   }
-  const strip = $("#main .meeting > .needs-strip");
-  if (strip && state.view === "meetings" && state.meeting) strip.replaceWith(renderNeedsStrip(state.meeting));
+  const chip = $("#main .meeting .needs-chip");
+  if (chip && state.view === "meetings" && state.meeting) chip.replaceWith(needsChip(state.meeting));
 }
 
 // --- Report a Problem (#59) --------------------------------------------------------------

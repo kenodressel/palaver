@@ -76,7 +76,7 @@ def test_an_error_toast_offers_a_report_that_starts_with_its_words(page, app_ser
     page.guard.allow(r"status of 500")
     page.route(re.compile(r"/api/meetings/[^/]+/speakers$"),
                lambda route: route.fulfill(status=500, content_type="application/json", body='{"error": "disk full"}'))
-    open_meeting(page, app_server, A, tab="Transcript")
+    open_meeting(page, app_server, A, tab="Timeline")
     field = page.get_by_label("Name for Speaker 2")
     field.fill("Bob")
     field.press("Enter")

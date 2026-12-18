@@ -94,13 +94,11 @@ public enum SeriesAPI {
         }
     }
 
-    /// Deleted: its meetings stay, in no series, and no recording joins it any more; the note template it remembered
-    /// (#13) is forgotten with it.
+    /// Deleted: its meetings stay, in no series, and no recording joins it any more.
     public static func delete(_ app: ServerApp, id: String) throws -> String {
         _ = try known(app, id)
-        return try ChangesAPI.undoToken(app, label: "series", stores: stores(app) + [app.stores.noteTemplates]) { _ in
+        return try ChangesAPI.undoToken(app, label: "series", stores: stores(app)) { _ in
             try MeetingSeries.forget(id, stores: app.stores)
-            try NoteTemplates.forgetSeries(NoteTemplates.meetingSeriesKey(id), stores: app.stores)
         }
     }
 }

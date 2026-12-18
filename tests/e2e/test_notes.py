@@ -15,7 +15,8 @@ pytestmark = pytest.mark.e2e
 
 
 def _write_button(page):
-    return page.locator("#main .toolbar .tbtn.primary")
+    """Rewrite, at the end of the tab bar while the summary is shown."""
+    return page.locator("#main .tabs-end .rewrite-btn")
 
 
 def test_writing_shows_the_time_so_far(page, app_server):
@@ -31,7 +32,7 @@ def test_writing_shows_the_time_so_far(page, app_server):
     app_server.notes.release()
     expect(bar).to_have_count(0)
     expect(_write_button(page)).to_be_enabled()
-    expect(_write_button(page)).to_have_text(re.compile("Rewrite notes"))
+    expect(_write_button(page)).to_have_text(re.compile("Rewrite"))
     assert app_server.notes.calls == [A]
 
 
@@ -52,7 +53,7 @@ def test_cancel_restores_the_button(page, app_server):
     bar.get_by_role("button", name="Cancel").click()
     expect(bar).to_have_count(0)
     expect(_write_button(page)).to_be_enabled()
-    expect(_write_button(page)).to_have_text(re.compile("Rewrite notes"))
+    expect(_write_button(page)).to_have_text(re.compile("Rewrite"))
     expect(list_item(page, A).locator(".item-state")).to_have_count(0)
 
 

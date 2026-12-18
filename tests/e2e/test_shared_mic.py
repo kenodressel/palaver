@@ -6,6 +6,7 @@ import pytest
 from playwright.sync_api import expect  # noqa: E402
 
 from .helpers import (  # noqa: E402
+    on_tab,
     cmd, expect_toast, lane, line, open_meeting, run_from_menu, speakers_in_transcript, undo_in_toast, unfocus,
 )
 from .recordings import A  # noqa: E402
@@ -36,6 +37,7 @@ def test_a_lane_marked_as_a_room_is_named_and_undone(page, app_server):
     cmd(page, "z")  # the mark itself
     expect(line(page, 15).locator(".speaker")).to_have_text("Speaker 2")
     expect(page.locator("#main .shared-line")).to_have_count(0)
+    on_tab(page, "Timeline")
     expect(page.get_by_label("Name for Speaker 2")).to_have_value("")
 
 
@@ -86,8 +88,10 @@ def test_the_whole_meeting_from_its_menu_and_undo(page, app_server):
     expect_toast(page, "Speakers can't be separated in this meeting")
     expect(page.locator("#main .shared-line")).to_have_text(LINE)
     assert speakers_in_transcript(page) == ["Timo", "Several people", "Several people", "Several people", "Timo"]
+    on_tab(page, "Timeline")
     expect(page.get_by_label("Name for Anna")).to_have_count(0)  # no lane keeps a person's name
     undo_in_toast(page)
     expect(line(page, 15).locator(".speaker")).to_have_text("Speaker 2")
+    on_tab(page, "Timeline")
     expect(page.get_by_label("Name for Anna")).to_have_value("Anna")
     expect(page.locator("#main .shared-line")).to_have_count(0)

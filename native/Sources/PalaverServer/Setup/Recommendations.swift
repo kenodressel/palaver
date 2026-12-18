@@ -253,7 +253,7 @@ public enum Recommendations {
         let reg = cur.registry
         let features = reg.featuresOf(TRANSCRIPTION)
         let now = features.first.flatMap { cur.choices[$0] } ?? LOCAL
-        let local = SetupOption(.string(LOCAL), "Parakeet on this Mac",
+        let local = SetupOption(.string(LOCAL), "Cohere Transcribe on this Mac",
                                 hw.appleSilicon ? "Nothing leaves the Mac. A \(gb(speech.diskGB)) download." : "Needs Apple Silicon.",
                                 available: hw.appleSilicon)
         let options = [local] + providerOptions(reg, TRANSCRIPTION)
@@ -261,9 +261,9 @@ public enum Recommendations {
         if hw.appleSilicon {
             return Recommendation(
                 id: "transcription", step: "models", title: "Transcription", value: .string(LOCAL), label: local.label,
-                reason: "Parakeet runs on any Apple Silicon Mac (about a minute per hour of audio for each track on an "
-                    + "M4 Pro), with under 1 GB of memory while it runs. The same download tells the speakers apart. "
-                    + "Nothing leaves the Mac.",
+                reason: "Cohere Transcribe writes the transcript after the call and Parakeet the live one; both run on any "
+                    + "Apple Silicon Mac (about half a minute per hour of audio for each track on an M4 Pro), with about 1 GB "
+                    + "of memory while they run. The same download tells the speakers apart. Nothing leaves the Mac.",
                 current: .string(now), options: options, downloads: needed, features: features)
         }
         return Recommendation(id: "transcription", step: "models", title: "Transcription", value: .string(now),
@@ -481,7 +481,7 @@ public enum Recommendations {
             let notesText = lm.value == .string("\(LOCAL):\(GEMMA)")
                 ? "Gemma local" : (lm.needsSetup ? "none yet: set up a cloud model" : "cloud: \(lm.label)")
             func onOff(_ id: String) -> String { rec(id)!.value == .bool(true) ? "on" : "off" }
-            var parts = ["transcription \(tr.value == .string(LOCAL) ? "Parakeet local" : tr.label)", "notes \(notesText)",
+            var parts = ["transcription \(tr.value == .string(LOCAL) ? "Cohere Transcribe local" : tr.label)", "notes \(notesText)",
                          "realtime \(onOff("realtime"))", "live processing \(onOff("live_processing"))",
                          "search \(onOff("search_meaning"))"]
             if let disk = rec("disk") { parts.append("free \(gb(disk.value.numberValue!))") }

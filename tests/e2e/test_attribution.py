@@ -12,7 +12,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .conftest import _serve
-from .helpers import (about_line, expect_toast, hash_of, heading, lane, list_item, open_meeting, run_from_menu,
+from .helpers import (about_line, expect_toast, goto, hash_of, heading, lane, list_item, open_meeting, run_from_menu,
                       undo_in_toast)
 from .recordings import A, B, C, _at
 from .stores import add_project, reject_event, rejected_events
@@ -199,29 +199,27 @@ def test_an_event_hours_away_can_be_picked_and_found_by_its_title(page, calendar
 
 
 def _review(page, served, mid: str, title: str) -> None:
-    """Review, at meeting ``mid``: from its page's strip."""
-    open_meeting(page, served, mid)
-    page.locator("#main .needs-strip").get_by_role("button", name="Review").click()
+    """Review, at meeting ``mid``: Review goes through the unreviewed meetings, newest first."""
+    goto(page, served, "#/review")
     expect(page.locator("#main .review-bar")).to_be_visible()
+    for _ in range(4):
+        if page.locator("#main .review h1").inner_text() == title:
+            break
+        page.get_by_role("button", name="Skip meeting").click()
+        page.wait_for_timeout(200)
     expect(page.locator("#main .review h1")).to_have_text(title)
 
 
-def test_review_changes_a_sure_event_from_its_line_and_from_the_menu(page, calendar_server):
-    # #30: a 1:1 held in another meeting's slot was linked to it with confidence; Review shows the event and changes it.
+def test_review_changes_a_sure_event_from_the_menu(page, calendar_server):
+    # #30: a 1:1 held in another meeting's slot was linked to it with confidence; Review changes it from ⋯ and stays.
     _review(page, calendar_server, A, "Team standup")
     at = page.locator("#main .review-bar .meta").inner_text()
-    line = page.locator("#main .review .event-link")
-    expect(line.locator(".link-chip")).to_have_class("link-chip quiet")
-    expect(line.locator(".link-title")).to_have_text("Team standup")
-    expect(line.get_by_role("button", name="Confirm the event Team standup")).to_have_count(0)  # sure: no ✓
-
-    line.get_by_role("button", name="Change the event").click()
+    run_from_menu(page, "More actions", "Change Event…")
     picker = page.locator(".event-picker")
     picker.get_by_role("searchbox", name="Filter events by title").fill("lena")
     picker.locator(".event-option", has_text="1:1 Lena Vogt").click()
     expect_toast(page, "Event changed to “1:1 Lena Vogt”")
     expect(page.locator("#main .review h1")).to_have_text("1:1 Lena Vogt")  # still in Review, on the same meeting
-    expect(line.locator(".link-title")).to_have_text("1:1 Lena Vogt")
     expect(page.locator("#main .review-bar .meta")).to_have_text(at)
     assert hash_of(page) == "#/review"
 
@@ -230,7 +228,6 @@ def test_review_changes_a_sure_event_from_its_line_and_from_the_menu(page, calen
     picker.locator(".event-option", has_text="Lunch with Jana").click()
     expect_toast(page, "Event changed to “Lunch with Jana”")
     expect(page.locator("#main .review h1")).to_have_text("Lunch with Jana")
-    expect(line.locator(".link-title")).to_have_text("Lunch with Jana")
     assert calendar_server.api(f"/api/meetings/{A}")["calendar"]["title"] == "Lunch with Jana"
 
     undo_in_toast(page)

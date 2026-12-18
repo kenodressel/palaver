@@ -77,6 +77,17 @@ import PalaverDomain
         #expect(notes["decisions"] == .strings(["d0", "d1", "d2"]) && notes["decisions_mine"] == .array([.int(1), .int(2)]))
     }
 
+    @Test func aSectionsStartBecomesSecondsAndAnUnreadableOneIsLeftOut() throws {
+        let notes = try NotesAnswer.parse(#"""
+        {"title": "T", "summary": "S", "sections": [
+          {"heading": "a", "start": "[07:05]", "points": []}, {"heading": "b", "start": "1:02:03", "points": []},
+          {"heading": "c", "start": 42, "points": []}, {"heading": "d", "start": "soon", "points": []},
+          {"heading": "e", "start": "7:75", "points": []}, {"heading": "f", "points": []}]}
+        """#)
+        let starts = notes["sections"]?.arrayValue?.map { $0["start"] }
+        #expect(starts == [.int(425), .int(3723), .int(42), nil, nil, nil])
+    }
+
     @Test func whatCantBeRepairedIsABrokenAnswer() {
         let broken = [
             "no object here",
