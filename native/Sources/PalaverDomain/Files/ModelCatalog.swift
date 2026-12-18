@@ -56,10 +56,20 @@ public enum ModelCatalog {
         "speaker-diarization/plda-parameters.json",
     ]
 
+    /// The final transcriber's files (Cohere Transcribe 2.0 Nano with its word timestamp heads), in FluidAudio's own
+    /// folder for the repo. Part of the speech download, but a meeting doesn't wait for them: Parakeet transcribes
+    /// until they are here.
+    public static let COHERE_FILES = [
+        "cohere-transcribe-2.0-nano/q8/cohere_encoder_v3.mlmodelc",
+        "cohere-transcribe-2.0-nano/q8/cohere_decoder_cache_external_v4.mlmodelc",
+        "cohere-transcribe-2.0-nano/q8/cohere_alignment_head.mlmodelc",
+        "cohere-transcribe-2.0-nano/q8/vocab.json", "cohere-transcribe-2.0-nano/q8/alignment_tokenizer.json",
+    ]
+
     /// `MODELS`, in Python's order.
     public static let models: [ModelInfo] = [
         ModelInfo("speech", "Speech models", "transcription and telling the speakers apart", "fluidaudio",
-                  "speaker-diarization/plda-parameters.json", 0.5, "under 1 GB while transcribing",
+                  "speaker-diarization/plda-parameters.json", 1.1, "under 1 GB while transcribing",
                   localFolder: SPEECH_FOLDER),
         ModelInfo("gemma", "Gemma 4 12B", "notes and projects", GEMMA, "config.json", 8.3,
                   "about 10 GB of memory while writing, up to 12 GB"),
@@ -236,10 +246,16 @@ public enum ModelCatalog {
 
     // MARK: - On this Mac
 
-    /// Every file of the speech models is in `models/fluidaudio`: the cheap check (`speech_files_here`).
+    /// Every file of the speech models a meeting needs is in `models/fluidaudio`: the cheap check (`speech_files_here`).
     public static func speechFilesHere(stores: StorePaths = .current()) -> Bool {
         let root = stores.modelsDir.appendingPathComponent(SPEECH_FOLDER, isDirectory: true).path
         return SPEECH_FILES.allSatisfy { Undo.exists(root + "/" + $0) }
+    }
+
+    /// Every file of the final transcriber (Cohere Transcribe Nano) is in `models/fluidaudio`.
+    public static func cohereFilesHere(stores: StorePaths = .current()) -> Bool {
+        let root = stores.modelsDir.appendingPathComponent(SPEECH_FOLDER, isDirectory: true).path
+        return COHERE_FILES.allSatisfy { Undo.exists(root + "/" + $0) }
     }
 
     /// Whether every file of `model` is on this Mac (`model_here`). The speech models ask `speechHere`: Python's

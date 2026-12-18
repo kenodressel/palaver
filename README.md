@@ -61,8 +61,9 @@ to the new folders at the first start.
   phone call on speaker, a call in another app.
 - **Live transcript.** Palaver can transcribe during the call (recommended
   with 24 GB of memory or more): open a meeting while it records and the
-  transcript builds up, about a minute behind, and the meeting is ready
-  seconds after the call. With realtime transcription on (recommended for an
+  transcript builds up, about a minute behind. After the call a more accurate
+  model (Cohere Transcribe) writes the final transcript, in about a minute
+  for an hour-long call. With realtime transcription on (recommended for an
   M2 Pro, M3 or newer with 16 GB or more), the other side's words show up a
   few seconds after they are said.
 - **Live assistant.** While a call is recorded, its page offers "Catch me
@@ -157,8 +158,8 @@ to the new folders at the first start.
 
 - macOS 15 or later on Apple Silicon (M1 or later)
 - About 0.2 GB of disk for the app, plus the models you choose
-  in the setup assistant (speech and speaker models 0.5 GB, the notes model Gemma 4 12B 8.3 GB,
-  search 0.45 GB: about 9.3 GB in all)
+  in the setup assistant (speech and speaker models 1.1 GB, the notes model Gemma 4 12B 8.3 GB,
+  search 0.45 GB: about 9.9 GB in all)
 - For notes written on your Mac: enough memory for the notes model. It needs
   about 10 GB while it writes, up to 12 GB for a long meeting. The setup
   assistant says what your Mac can run and recommends the rest.

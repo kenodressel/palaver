@@ -33,7 +33,7 @@ public final class SpeechCheck: @unchecked Sendable {
     let clock: () -> Double
     let hello: (URL) throws -> JSONValue
     private let lock = NSLock()
-    private var cached: (at: Double, ready: Bool)?
+    private var cached: (at: Double, ready: Bool, complete: Bool)?
 
     /// `hello(engine)`: the engine's answer to `hello` (`SpeechCheck.hello(engine:stores:env:)` by default).
     public init(stores: StorePaths, enginePath: @escaping () throws -> URL, env: [String: String] = ProcessInfo.processInfo.environment,
@@ -59,27 +59,42 @@ public final class SpeechCheck: @unchecked Sendable {
         return try e.call("hello")
     }
 
-    public func here() -> Bool {
-        lock.withLock {
-            let now = clock()
-            if let cached, now - cached.at < Self.SPEECH_CACHE_SECONDS { return cached.ready }
-            let ready = self.ready()
-            cached = (now, ready)
-            return ready
-        }
-    }
+    /// The models nothing runs without (Parakeet, the diarizer): what a meeting waits for.
+    public func here() -> Bool { answer().ready }
+
+    /// Those and the final transcriber (Cohere Transcribe Nano): the speech download is done. A meeting does not wait
+    /// for it (Parakeet transcribes until it is here), the setup and the automatic download do.
+    public func complete() -> Bool { answer().complete }
 
     /// Forgets the last answer (`speech_here.cache_clear()`): the models just downloaded.
     public func clear() { lock.withLock { cached = nil } }
 
-    private func ready() -> Bool {
-        guard ModelCatalog.speechFilesHere(stores: stores) else { return false }
-        guard let engine = try? enginePath(), FileManager.default.fileExists(atPath: engine.path) else {
-            return true  // no engine binary: the files decide
+    private func answer() -> (ready: Bool, complete: Bool) {
+        lock.withLock {
+            let now = clock()
+            if let cached, now - cached.at < Self.SPEECH_CACHE_SECONDS { return (cached.ready, cached.complete) }
+            let (ready, complete) = self.ask()
+            cached = (now, ready, complete)
+            return (ready, complete)
         }
-        guard let answer = try? hello(engine), case .object(let models)? = answer["models"] else { return false }
-        return !models.isEmpty && models.allSatisfy { $0.1.truthy }
     }
+
+    private func ask() -> (ready: Bool, complete: Bool) {
+        guard ModelCatalog.speechFilesHere(stores: stores) else { return (false, false) }
+        let cohereFiles = ModelCatalog.cohereFilesHere(stores: stores)
+        guard let engine = try? enginePath(), FileManager.default.fileExists(atPath: engine.path) else {
+            return (true, cohereFiles)  // no engine binary: the files decide
+        }
+        guard let answer = try? hello(engine), case .object(let models)? = answer["models"] else { return (false, false) }
+        let required = models.filter { $0.0 != SpeechCheck.FINAL_MODEL }
+        let ready = !required.isEmpty && required.allSatisfy { $0.1.truthy }
+        // An engine that knows no final transcriber (an older build) has nothing more to download.
+        let final = models.first { $0.0 == SpeechCheck.FINAL_MODEL }.map { $0.1.truthy } ?? true
+        return (ready, ready && final && cohereFiles)
+    }
+
+    /// The engine's name for the final transcriber in `hello`'s models.
+    public static let FINAL_MODEL = "cohere"
 }
 
 /// Palaver at login: a LaunchAgent that opens the app through LaunchServices, so it runs as the app (with its own
@@ -226,7 +241,7 @@ public final class MacProbe: SetupProbe, @unchecked Sendable {
     /// The models whose every file is on this Mac (a partial download is not); the speech models as the engine says.
     public func downloaded() -> [String] {
         ModelCatalog.models.filter { m in
-            var here = ModelCatalog.modelHere(m, repo: ModelCatalog.repoFor(m), speechHere: speech.here, stores: stores)
+            var here = ModelCatalog.modelHere(m, repo: ModelCatalog.repoFor(m), speechHere: speech.complete, stores: stores)
             if Py.same(m.id, "e5") && here {  // pinned to a revision: that one must be there
                 here = E5Encoder.modelFolder(stores: stores) != nil
             }

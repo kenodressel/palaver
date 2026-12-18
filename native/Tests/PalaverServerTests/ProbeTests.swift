@@ -24,9 +24,10 @@ private struct Place {
     }
 
     /// Every file of the speech models, in models/fluidaudio.
-    func speechFiles() throws {
+    /// The speech models' files; `cohere` false: without the final transcriber's (Cohere Transcribe Nano).
+    func speechFiles(cohere: Bool = true) throws {
         let root = SpeechCheck.models(stores)
-        for rel in ModelCatalog.SPEECH_FILES {
+        for rel in ModelCatalog.SPEECH_FILES + (cohere ? ModelCatalog.COHERE_FILES : []) {
             let file = root.appendingPathComponent(rel)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("x".utf8).write(to: file)
@@ -169,7 +170,7 @@ private final class Box<T>: @unchecked Sendable {
         try d.start(["speech"])
         #expect(until { job(d)?["state"] == .string("done") })
         #expect(PythonJSON.dumps(d.status()) == #"{"running": false, "models": [{"id": "speech", "label": "Speech models", "#
-                + #""disk_gb": 0.5, "state": "done", "done_gb": 0.5, "error": null}]}"#)
+                + #""disk_gb": 1.1, "state": "done", "done_gb": 1.1, "error": null}]}"#)
     }
 
     // MARK: - the speech models: one download, the engine's (test_onboarding.py)
@@ -179,14 +180,14 @@ private final class Box<T>: @unchecked Sendable {
         #expect(ids.contains("speech") && !ids.contains("parakeet") && !ids.contains("pyannote"))
         #expect(retired.contains("parakeet") && retired.contains("pyannote"))
         let speech = model("speech")
-        #expect(speech.label == "Speech models" && speech.diskGB == 0.5 && speech.memory == "under 1 GB while transcribing")
+        #expect(speech.label == "Speech models" && speech.diskGB == 1.1 && speech.memory == "under 1 GB while transcribing")
         #expect(speech.localFolder == "fluidaudio" && speech.probe.hasPrefix("speaker-diarization/"))
         let manual = ModelCatalog.retired.filter { ["parakeet", "pyannote"].contains($0.id) }.map(\.manual)
         #expect(manual == [true, true])  // listed in Storage, never dropped by themselves
     }
 
-    /// The engine sends progress per model; the assistant's download state shows one combined fraction (asr 95 %, the
-    /// diarizer 5 %), never going back.
+    /// The engine sends progress per model; the assistant's download state shows one combined fraction (by size: asr
+    /// 44 %, the diarizer 2 %, Cohere 54 %), never going back.
     @Test func test_speech_download_runs_prepare_with_progress() throws {
         let p = Place()
         defer { p.remove() }
@@ -207,11 +208,11 @@ private final class Box<T>: @unchecked Sendable {
             let req = try! PythonJSON.parse(Data(line.utf8))
             return [req["cmd"]!.stringValue!] + req["models"]!.arrayValue!.map { $0.stringValue! }
         }
-        #expect(calls == [["prepare", "asr"], ["prepare", "diarizer"]])
+        #expect(calls == [["prepare", "asr"], ["prepare", "diarizer"], ["prepare", "cohere"]])
         let fractions = seen.get
-        #expect(fractions == fractions.sorted() && fractions.last == 1.0 && fractions.contains(0.95))
-        #expect(fractions[0] > 0 && fractions[0] < 0.95)
-        #expect(job(d)?["done_gb"] == .double(0.5))
+        #expect(fractions == fractions.sorted() && fractions.last == 1.0 && fractions.contains(0.44) && fractions.contains(0.46))
+        #expect(fractions[0] > 0 && fractions[0] < 0.44)
+        #expect(job(d)?["done_gb"] == .double(1.1))
         #expect(cleared.get == 1)  // speech_here.cache_clear()
     }
 
@@ -220,7 +221,7 @@ private final class Box<T>: @unchecked Sendable {
         d.setJob("speech", state: "downloading")
         d.setFraction("speech", 0.4)
         d.setFraction("speech", 0.2)  // a late, lower number does not move it back
-        #expect(job(d)?["done_gb"] == .double(0.2))  // 0.4 of 0.5 GB
+        #expect(job(d)?["done_gb"] == .double(0.44))  // 0.4 of 1.1 GB
     }
 
     @Test func test_speech_download_that_the_engine_refuses_fails_with_its_message() throws {
@@ -506,6 +507,18 @@ private final class Box<T>: @unchecked Sendable {
         probe.speech.clear()
         #expect(probe.downloaded() == ["speech"] && probe.speechHere())  // no engine: the files decide
         #expect(!probe.fullName().contains(","))
+    }
+
+    /// Parakeet and the diarizer are enough for a meeting; the download is only done with Cohere Transcribe Nano too.
+    @Test func speechWithoutTheFinalTranscriberRunsButIsNotDownloaded() throws {
+        let p = Place()
+        defer { p.remove() }
+        let probe = macProbe(p)
+        try p.speechFiles(cohere: false)
+        #expect(probe.speechHere() && probe.downloaded().isEmpty)
+        try p.speechFiles()
+        probe.speech.clear()
+        #expect(probe.speechHere() && probe.downloaded() == ["speech"])
         #expect(try probe.calendarEvents(Date(), Date().addingTimeInterval(3600)).isEmpty)  // the calendar is off
     }
 

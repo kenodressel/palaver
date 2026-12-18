@@ -45,7 +45,7 @@ public enum ProcessState {
     public static func missingModels(transcriber: String, paths: RecordingPaths, speechModelsHere: () -> Bool) -> [String] {
         let fm = FileManager.default
         let transcribed = fm.fileExists(atPath: paths.micSegments.path) && fm.fileExists(atPath: paths.systemSegments.path)
-        let needsAsr = (transcriber == "parakeet" || transcriber == "parakeet-mlx") && !transcribed
+        let needsAsr = ["cohere-nano", "parakeet", "parakeet-mlx"].contains(transcriber) && !transcribed
         let needsSpeakers = !(fm.fileExists(atPath: paths.systemTurns.path) && fm.fileExists(atPath: paths.speakerEmbeddings.path))
         if !(needsAsr || needsSpeakers) || speechModelsHere() { return [] }
         return [speechModelsLabel]

@@ -1,15 +1,17 @@
 // Debug builds only: the engine's answers from a JSON file (`PALAVER_TEST_ENGINE`), for the end-to-end and
 // parity runs of the worker without models. The file:
 //
-//   {"models_ready": true,
+//   {"models_ready": true, "cohere_ready": false,
 //    "transcribe": {"system.wav": [segment, ...], "mic.wav": [...], "*": [...]},
+//    "transcribe_cohere": {...},
 //    "windows": [word, ...],
 //    "diarize": {"system.wav": {"turns": [turn, ...], "embeddings": {"SPEAKER_00": [numbers]}}},
 //    "embed": {"system.wav": {"Anna": [numbers]}},
 //    "fail": {"transcribe": "message", "diarize": "models missing: diarizer"},
 //    "cloud": {"segments": [segment, ...], "language": "de", "model": "m", "sent_seconds": 20.0}}
 //
-// "cloud" is what the chosen transcription service hears (CloudServices.heard): no service, key or network is reached.
+// "transcribe_cohere" answers a transcribe with model "cohere" ("transcribe" when it is not there; "fail" takes the same
+// key). "cloud" is what the chosen transcription service hears (CloudServices.heard): no service, key or network is reached.
 // Segments, words and turns are written as the meeting files write them; a WAV is looked up by its file name,
 // then "*"; anything not listed answers nothing. The dictionary is applied as the real engine's mapping does.
 #if DEBUG
@@ -64,12 +66,19 @@ public final class FakeEngine: EngineCalls {
 
     public func modelsReady() -> Bool { spec["models_ready"]?.truthy ?? true }
 
-    public func transcribe(wav: URL) async throws -> [Segment] {
-        calls.append("transcribe \(wav.lastPathComponent)")
-        try failure("transcribe")
+    /// "cohere" only when the spec says so (`"cohere_ready": true`): the other models with `modelsReady`.
+    public func modelReady(_ name: String) -> Bool {
+        name == "cohere" ? spec["cohere_ready"]?.truthy ?? false : modelsReady()
+    }
+
+    public func transcribe(wav: URL, model: String?, language: String?) async throws -> [Segment] {
+        calls.append("transcribe \(wav.lastPathComponent)" + (model.map { " \($0)" } ?? "") + (language.map { " \($0)" } ?? ""))
+        let key = model.map { spec["transcribe_\($0)"] != nil || spec["fail"]?["transcribe_\($0)"] != nil ? "transcribe_\($0)" : "transcribe" }
+            ?? "transcribe"
+        try failure(key)
         guard EngineAudio.holdsAudio(wav) else { return [] }
         succeeded.insert("transcribe")
-        return try (entry("transcribe", wav)?.arrayValue ?? []).map {
+        return try (entry(key, wav)?.arrayValue ?? []).map {
             var s = try Segment(json: $0)
             s.text = Py.strip(dictionary.apply(s.text))
             s.speaker = nil

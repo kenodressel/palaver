@@ -83,7 +83,7 @@ def test_the_first_start_takes_three_steps(page, fresh):
     expect(pack(page, "record_teams")).to_be_visible()
     expect(pack(page, "claude_code")).to_be_visible()
     expect(page.locator("#main")).to_contain_text("your meetings never leave it")
-    expect(page.locator(".setup-downloads")).to_contain_text("Speech models (500 MB)")
+    expect(page.locator(".setup-downloads")).to_contain_text("Speech models (1.1 GB)")
     customize_all(page)  # every choice with its reason
     lm = rec(page, "language_model")
     expect(lm.locator(".setup-why")).to_contain_text("48 GB")

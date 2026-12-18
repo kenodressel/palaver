@@ -361,6 +361,16 @@ public enum Pipeline {
         }
         let cloud = CloudChoice.provider(folder: folder, stores: setup.stores)
 
+        // The live worker's text is Parakeet's, in windows: with Cohere as the final transcriber both tracks are
+        // transcribed again (a service chosen for the system track takes that one, as before). The live text stays
+        // until the new one is written, and stays for good when that fails.
+        let final = FinalTranscriber(setup)
+        let redoLive = final.model != nil && TranscriptionMarker.read(paths)["system"]?["engine"]?.stringValue == "live"
+        if redoLive {
+            say("Transcribing again with \(FinalTranscriber.LABEL) (the live text was a first pass)")
+            Stage.event("final_transcriber", log: log, [("model", .string(FinalTranscriber.CONFIG_NAME)), ("redo", .string("live"))])
+        }
+
         // The tap can deliver nothing for a whole call: a valid recording, transcribed from the mic alone.
         let systemEmpty = !EngineAudio.holdsAudio(paths.systemWav)
         if systemEmpty {
@@ -369,21 +379,26 @@ public enum Pipeline {
         }
 
         // The system track first: a language it had (the live worker's) is the mic's too.
-        try await systemTrack(paths, setup, log: log, systemEmpty: systemEmpty, cloud: cloud)
+        try await systemTrack(paths, setup, log: log, systemEmpty: systemEmpty, cloud: cloud, redoLive: redoLive)
 
-        if !exists(paths.micSegments) {
+        let liveMic = redoLive && exists(paths.micSegments)
+        if !exists(paths.micSegments) || liveMic {
             var micLanguage: String?
             if setup.config.language == "auto", let text = try? String(contentsOf: paths.language, encoding: .utf8) {
                 micLanguage = Py.strip(text).isEmpty ? nil : Py.strip(text)
             }
             say("Transcribing mic track\(micLanguage.map { " (\($0))" } ?? "")…")
-            var mic = try await Stage.with("transcribe", log: log, fields: [("track", .string("mic")), ("language", .str(micLanguage))]) { info in
-                let segments = try await setup.engine.transcribe(wav: paths.micWav)
-                info["segments"] = .int(segments.count)
-                return segments
+            do {
+                var mic = try await Stage.with("transcribe", log: log, fields: [("track", .string("mic")), ("language", .str(micLanguage))]) { info in
+                    let segments = try await final.transcribe(paths.micWav, language: micLanguage, log: log, info: info)
+                    info["segments"] = .int(segments.count)
+                    return segments
+                }
+                for i in mic.indices { mic[i].speaker = setup.userName }
+                try saveSegments(paths.micSegments, mic)
+            } catch where liveMic && !(error is CancellationError) {
+                say("Transcribing the mic track again failed (\(error)); keeping the live text")
             }
-            for i in mic.indices { mic[i].speaker = setup.userName }
-            try saveSegments(paths.micSegments, mic)
         } else {
             say("Skipping mic transcription (already done)")
         }
@@ -586,8 +601,9 @@ public enum Pipeline {
     /// With a service chosen (`cloud`), the track goes there unless this Mac or the service made it already; without
     /// one, one the live worker made, or this Mac after a service failed, is marked as this Mac's: a service chosen
     /// later never sends it.
+    /// `redoLive`: the live worker's text is transcribed again by the final transcriber (kept when that fails).
     static func systemTrack(_ paths: RecordingPaths, _ setup: Setup, log: SessionLog, systemEmpty: Bool,
-                            cloud: String? = nil) async throws {
+                            cloud: String? = nil, redoLive: Bool = false) async throws {
         if let cloud {
             guard TranscriptionMarker.wantsCloud(paths) else {
                 setup.say("Skipping system transcription (already done)")
@@ -597,6 +613,16 @@ public enum Pipeline {
             try await cloudTranscribe(paths, setup, log: log, pid: cloud, systemEmpty: systemEmpty)
             return
         }
+        if redoLive && FileManager.default.fileExists(atPath: paths.systemSegments.path) {
+            let final = FinalTranscriber(setup)
+            do {
+                let segments = try await localSystem(paths, setup, log: log, systemEmpty: systemEmpty, final: final)
+                try writeSystem(paths, segments, language: nil, marker: [("engine", .string("local"))] + final.marker)
+                return
+            } catch where !(error is CancellationError) {
+                setup.say("Transcribing the system track again failed (\(error)); keeping the live text")
+            }
+        }
         if FileManager.default.fileExists(atPath: paths.systemSegments.path) {
             let system = TranscriptionMarker.read(paths)["system"]
             if system?["engine"]?.stringValue == "live" || system?["fallback_from"]?.truthy == true {
@@ -605,18 +631,25 @@ public enum Pipeline {
             setup.say("Skipping system transcription (already done)")
             return
         }
-        let segments = try await localSystem(paths, setup, log: log, systemEmpty: systemEmpty)
-        try writeSystem(paths, segments, language: nil, marker: [("engine", .string("local"))])
+        let final = FinalTranscriber(setup)
+        let segments = try await localSystem(paths, setup, log: log, systemEmpty: systemEmpty, final: final)
+        try writeSystem(paths, segments, language: nil, marker: [("engine", .string("local"))] + final.marker)
     }
 
     /// The system track through this Mac's engine (nothing for a track without audio).
-    static func localSystem(_ paths: RecordingPaths, _ setup: Setup, log: SessionLog, systemEmpty: Bool) async throws -> [Segment] {
+    static func localSystem(_ paths: RecordingPaths, _ setup: Setup, log: SessionLog, systemEmpty: Bool,
+                            final: FinalTranscriber? = nil) async throws -> [Segment] {
         guard !systemEmpty else { return [] }
         setup.say("Transcribing system track…")
         return try await Stage.with("transcribe", log: log, fields: [("track", .string("system"))]) { info in
-            let found = try await setup.engine.transcribe(wav: paths.systemWav)
+            // A language the live worker heard is Cohere's hint (config.toml's, when set, goes first).
+            var heard: String?
+            if setup.config.language == "auto", let text = try? String(contentsOf: paths.language, encoding: .utf8) {
+                heard = Py.strip(text).isEmpty ? nil : Py.strip(text)
+            }
+            let found = try await (final ?? FinalTranscriber(setup)).transcribe(paths.systemWav, language: heard, log: log, info: info)
             info["segments"] = .int(found.count)
-            info["language"] = .null  // the engine's Parakeet detects none
+            info["language"] = .null  // neither Parakeet nor Cohere says which it heard
             return found
         }
     }
@@ -674,8 +707,9 @@ public enum Pipeline {
             if previous?["engine"]?.stringValue == "live" && FileManager.default.fileExists(atPath: paths.systemSegments.path) {
                 try TranscriptionMarker.write(paths, track: "system", info: [("engine", .string("live"))] + fallback)
             } else {
-                let segments = try await localSystem(paths, setup, log: log, systemEmpty: systemEmpty)
-                try writeSystem(paths, segments, language: nil, marker: [("engine", .string("local"))] + fallback)
+                let final = FinalTranscriber(setup)
+                let segments = try await localSystem(paths, setup, log: log, systemEmpty: systemEmpty, final: final)
+                try writeSystem(paths, segments, language: nil, marker: [("engine", .string("local"))] + fallback + final.marker)
             }
             Notify.send(title: "Transcribed on this Mac", message: "\(paths.folder.lastPathComponent): \(label) failed: \(message)",
                         meeting: paths.folder.lastPathComponent)

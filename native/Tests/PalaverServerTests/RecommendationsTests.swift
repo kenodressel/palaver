@@ -142,7 +142,7 @@ private func b(_ v: Bool) -> SetupValue { .bool(v) }
         #expect(got["transcription"]!.downloads == ["speech"])
         #expect(got["language_model"]!.downloads == ["gemma"])
         #expect(got["search_meaning"]!.downloads == ["e5"])
-        #expect(abs(Recommendations.downloadSize(["speech", "gemma", "e5"]) - (0.5 + 8.3 + 0.47)) < 1e-9)
+        #expect(abs(Recommendations.downloadSize(["speech", "gemma", "e5"]) - (1.1 + 8.3 + 0.47)) < 1e-9)
     }
 
     // MARK: - during calls
@@ -283,7 +283,7 @@ private func b(_ v: Bool) -> SetupValue { .bool(v) }
         #expect(by["This Mac"]!.status == "ok" && by["This Mac"]!.detail.contains("M2 Pro"))
         #expect(by["Microphone"]!.status == "ok")
         #expect(by["Calendar"]!.status == "warn" && !by["Calendar"]!.fix.isEmpty)
-        #expect(by["Speech models"]!.status == "warn" && by["Speech models"]!.fix.contains("0.5 GB"))
+        #expect(by["Speech models"]!.status == "warn" && by["Speech models"]!.fix.contains("1.1 GB"))
         #expect(by["Notes and projects"]!.status == "fail" && by["Notes and projects"]!.detail.contains("Add the API key"))
         #expect(by["Disk space"]!.status == "ok")
     }

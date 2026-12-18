@@ -36,8 +36,9 @@ public struct Config: Equatable, Sendable {
     public var calendarEnabled = true
     /// `[model].language`: "auto" or a language code.
     public var language = "auto"
-    /// `[model].transcriber`.
-    public var transcriber = "parakeet"
+    /// `[model].transcriber`: "cohere-nano" (Cohere Transcribe 2.0 Nano after the meeting, once downloaded; Parakeet
+    /// until then and for the live text) or "parakeet" (Parakeet throughout).
+    public var transcriber = "cohere-nano"
     /// `[notes].claude`: the Claude Code CLI path, nil to find it.
     public var claudePath: String?
     /// `[memory]` budgets in GB by key (live_gb ...); unknown keys and values <= 0 are dropped.

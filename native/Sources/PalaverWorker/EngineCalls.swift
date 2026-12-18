@@ -11,8 +11,9 @@ public struct ModelsMissing: Error, CustomStringConvertible {
 }
 
 public protocol EngineCalls: AnyObject {
-    /// The segments of `wav`, the dictionary applied; `[]` for a track that holds no audio.
-    func transcribe(wav: URL) async throws -> [Segment]
+    /// The segments of `wav`, the dictionary applied; `[]` for a track that holds no audio. `model`: the engine's
+    /// "parakeet" (nil) or "cohere" (Cohere Transcribe Nano); `language` ("de", …) a hint for Cohere, nil: detect.
+    func transcribe(wav: URL, model: String?, language: String?) async throws -> [Segment]
     /// The words of 16 kHz mono samples (the live worker's windows), the dictionary applied.
     func transcribeWindow(_ samples: [Float]) async throws -> [Word]
     /// The speaker turns of `wav` (sorted by start) and a voice per label; nothing for a track that holds no audio.
@@ -20,8 +21,10 @@ public protocol EngineCalls: AnyObject {
     func diarize(wav: URL, maxSpeakers: Int?) async throws -> (turns: [SpeakerTurn], embeddings: PyDict<[Double]>)
     /// One voice per key for its spans (seconds) of `wav`: the mean of the spans' voices (#35).
     func embed(wav: URL, spans: PyDict<[Range<Double>]>) async throws -> PyDict<[Double]>
-    /// Whether the speech models are on this Mac.
+    /// Whether the speech models are on this Mac (the ones nothing runs without).
     func modelsReady() -> Bool
+    /// Whether one of the engine's models ("asr", "diarizer", "cohere") is on this Mac.
+    func modelReady(_ name: String) -> Bool
     /// The commands answered well so far (engine.py `SUCCEEDED`): "transcribe" and "diarize" both are the proof that
     /// the speech models work.
     var succeeded: Set<String> { get }
@@ -30,6 +33,11 @@ public protocol EngineCalls: AnyObject {
 }
 
 extension EngineCalls {
+    /// The segments of `wav` by Parakeet.
+    public func transcribe(wav: URL) async throws -> [Segment] {
+        try await transcribe(wav: wav, model: nil, language: nil)
+    }
+
     /// The speakers of `wav`, as many as the diarizer finds.
     public func diarize(wav: URL) async throws -> (turns: [SpeakerTurn], embeddings: PyDict<[Double]>) {
         try await diarize(wav: wav, maxSpeakers: nil)

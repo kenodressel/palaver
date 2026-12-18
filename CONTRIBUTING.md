@@ -46,7 +46,7 @@ tests).
    `native/vendor` (`make engine` does it; see the Makefile).
 
 2. The speech and speaker models need no account or token: the first run
-   downloads them (about 0.5 GB) into
+   downloads them (about 1.1 GB) into
    `~/Library/Application Support/palaver/models/fluidaudio`, and
    `make engine` builds the Swift helper (`palaver-engine`) that runs them.
 

@@ -124,12 +124,21 @@ private struct Fixed: Recognizer {
     }
 }
 
-private func run(_ lines: [String], modelsDir: URL, recognizer: (() async throws -> Recognizer)? = nil) async throws -> [[String: Any]] {
+/// A recognizer that answers with the language it was told, as Cohere's word tokens do (no confidence worth keeping).
+private struct Told: Recognizer {
+    func recognize(_ samples: [Float]) async throws -> [TokenTiming] { try await recognize(samples, language: nil) }
+    func recognize(_ samples: [Float], language: String?) async throws -> [TokenTiming] {
+        [tok("▁Hallo", 0, 0.5, -1), tok("▁" + (language ?? "auto") + ".", 0.5, 1, -1)]
+    }
+}
+
+private func run(_ lines: [String], modelsDir: URL, recognizer: (() async throws -> Recognizer)? = nil,
+                 cohere: (() async throws -> Recognizer)? = nil) async throws -> [[String: Any]] {
     let inPipe = Pipe(), outPipe = Pipe()
     inPipe.fileHandleForWriting.write(Data((lines.joined(separator: "\n") + "\n").utf8))
     try inPipe.fileHandleForWriting.close()
     await serve(input: inPipe.fileHandleForReading, output: outPipe.fileHandleForWriting,
-                handler: engineHandler(version: "t", modelsDir: modelsDir, recognizer: recognizer))
+                handler: engineHandler(version: "t", modelsDir: modelsDir, recognizer: recognizer, cohere: cohere))
     try outPipe.fileHandleForWriting.close()
     return try String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
@@ -148,7 +157,7 @@ private func run(_ lines: [String], modelsDir: URL, recognizer: (() async throws
     #expect(r[0]["ok"] as? Bool == false)
     #expect((r[0]["error"] as? String)?.hasPrefix("models missing") == true)
     #expect((r[1]["error"] as? String)?.hasPrefix("models missing") == true)
-    #expect((r[2]["models"] as? [String: Bool]) == ["asr": false, "diarizer": false])
+    #expect((r[2]["models"] as? [String: Bool]) == ["asr": false, "cohere": false, "diarizer": false])
     #expect(!FileManager.default.fileExists(atPath: dir.path))  // nothing was downloaded or created
 }
 
@@ -273,4 +282,36 @@ func resamplesAnyRateTo16k(rate: Double, channels: Int, tone: Double) throws {
     ], modelsDir: dir, recognizer: { Fixed() })
     for i in 0..<5 { #expect(r[i]["ok"] as? Bool == false, "request \(i + 1): \(r[i])") }
     #expect(r[5]["ok"] as? Bool == true)
+}
+
+@Test func transcribeTakesCohereAndItsLanguageWhileWindowsStayParakeet() async throws {
+    let url = tmpWav("c")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try writeWav(frames: 32_000, to: url)
+    let pcm = [Float](repeating: 0.1, count: 4_000).withUnsafeBufferPointer { Data(buffer: $0) }.base64EncodedString()
+    let r = try await run([
+        #"{"id":1,"cmd":"transcribe","wav":"\#(url.path)","model":"cohere","language":"de"}"#,
+        #"{"id":2,"cmd":"transcribe","wav":"\#(url.path)","model":"cohere"}"#,
+        #"{"id":3,"cmd":"transcribe","wav":"\#(url.path)"}"#,
+        #"{"id":4,"cmd":"transcribe_window","pcm":"\#(pcm)"}"#,
+        #"{"id":5,"cmd":"transcribe","wav":"\#(url.path)","model":"whisper"}"#,
+    ], modelsDir: FileManager.default.temporaryDirectory, recognizer: { Fixed() }, cohere: { Told() })
+    func text(_ reply: [String: Any]) -> String? { (reply["segments"] as? [[String: Any]])?.first?["text"] as? String }
+    #expect(text(r[0]) == "Hallo de." && r[0]["model"] as? String == "cohere", "\(r[0])")
+    #expect(text(r[1]) == "Hallo auto.")
+    #expect(text(r[2]) == "Hi du" && r[2]["model"] as? String == "parakeet")
+    #expect((r[3]["words"] as? [[String: Any]])?.first?["text"] as? String == "Hi")
+    #expect(r[4]["ok"] as? Bool == false && (r[4]["error"] as? String)?.contains("unknown model") == true)
+    // Cohere's words carry no confidence: unknown, not unsure.
+    let words = (r[0]["segments"] as? [[String: Any]])?.first?["words"] as? [[String: Any]] ?? []
+    #expect(words.count == 2 && words.allSatisfy { $0["confidence"] == nil })
+}
+
+@Test func cohereWithoutItsFilesSaysModelsMissing() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("palaver-empty-\(UUID().uuidString)")
+    let url = tmpWav("n")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try writeWav(frames: 16_000, to: url)
+    let r = try await run([#"{"id":1,"cmd":"transcribe","wav":"\#(url.path)","model":"cohere"}"#], modelsDir: dir)
+    #expect(r[0]["error"] as? String == "models missing: cohere")
 }

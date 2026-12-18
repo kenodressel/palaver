@@ -98,10 +98,11 @@ public func serve(input: FileHandle, output: FileHandle,
 /// The engine's command table. Later tasks add commands here.
 public func engineHandler(version: String, modelsDir: URL = ModelStore.defaultDirectory,
                           recognizer: (() async throws -> Recognizer)? = nil,
-                          diarizer: (() async throws -> Diarizing)? = nil)
+                          diarizer: (() async throws -> Diarizing)? = nil,
+                          cohere: (() async throws -> Recognizer)? = nil)
     -> (Request, Emitter) async throws -> [String: Any]
 {
-    let engine = SpeechEngine(store: ModelStore(directory: modelsDir), recognizer: recognizer)
+    let engine = SpeechEngine(store: ModelStore(directory: modelsDir), recognizer: recognizer, cohere: cohere)
     let speakers = SpeakerEngine(store: engine.store, diarizer: diarizer)
     return { request, emit in
         switch request.cmd {

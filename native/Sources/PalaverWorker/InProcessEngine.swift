@@ -24,8 +24,10 @@ public final class InProcessEngine: EngineCalls, @unchecked Sendable {
     /// The engine's models in `modelsDir` (loaded on first use, never downloaded); `recognizer`/`diarizer` replace
     /// the models (tests).
     public init(version: String, modelsDir: URL = ModelStore.defaultDirectory, dictionary: TranscriberDictionary = TranscriberDictionary(),
-                recognizer: (() async throws -> Recognizer)? = nil, diarizer: (() async throws -> Diarizing)? = nil) {
-        makeHandler = { engineHandler(version: version, modelsDir: modelsDir, recognizer: recognizer, diarizer: diarizer) }
+                recognizer: (() async throws -> Recognizer)? = nil, diarizer: (() async throws -> Diarizing)? = nil,
+                cohere: (() async throws -> Recognizer)? = nil) {
+        makeHandler = { engineHandler(version: version, modelsDir: modelsDir, recognizer: recognizer, diarizer: diarizer,
+                                      cohere: cohere) }
         handler = makeHandler()
         store = ModelStore(directory: modelsDir)
         self.dictionary = dictionary
@@ -55,7 +57,7 @@ public final class InProcessEngine: EngineCalls, @unchecked Sendable {
         }
     }
 
-    /// Drops the loaded models (Parakeet, the diarizer), after the call running now; the next call loads what it
+    /// Drops the loaded models (Parakeet, Cohere, the diarizer), after the call running now; the next call loads what it
     /// needs again. Python's pipeline closed its engine after the tracks and before the notes (`_close_engine`).
     public func release() async {
         await gate.enter()
@@ -63,11 +65,16 @@ public final class InProcessEngine: EngineCalls, @unchecked Sendable {
         handler = makeHandler()
     }
 
-    public func modelsReady() -> Bool { ModelStore.names.allSatisfy(store.isReady) }
+    public func modelsReady() -> Bool { ModelStore.required.allSatisfy(store.isReady) }
 
-    public func transcribe(wav: URL) async throws -> [PalaverDomain.Segment] {
+    public func modelReady(_ name: String) -> Bool { store.isReady(name) }
+
+    public func transcribe(wav: URL, model: String?, language: String?) async throws -> [PalaverDomain.Segment] {
         guard EngineAudio.holdsAudio(wav) else { return [] }
-        let reply = try await call("transcribe", ["wav": wav.path])
+        var args: [String: Any] = ["wav": wav.path]
+        if let model { args["model"] = model }
+        if let language { args["language"] = language }
+        let reply = try await call("transcribe", args)
         return (reply["segments"] as? [[String: Any]] ?? []).map { raw in
             PalaverDomain.Segment(start: number(raw["start"]), end: number(raw["end"]),
                                   text: Py.strip(dictionary.apply(raw["text"] as? String ?? "")),

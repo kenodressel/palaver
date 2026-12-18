@@ -13,10 +13,15 @@ public struct Word: Equatable, Sendable {
         self.text = text; self.start = start; self.end = end; self.confidence = confidence
     }
 
+    /// A negative confidence means unknown (`unknownConfidence`): the reply leaves it out.
     var json: [String: Any] {
-        ["text": text, "start": start, "end": end, "confidence": confidence]
+        confidence < 0 ? ["text": text, "start": start, "end": end]
+            : ["text": text, "start": start, "end": end, "confidence": confidence]
     }
 }
+
+/// A token's confidence when its recognizer has none worth keeping.
+let unknownConfidence: Float = -1
 
 public struct Segment: Equatable, Sendable {
     public var start: Double
@@ -130,7 +135,15 @@ public struct ModelStore: Sendable {
     static let diarizerFolder = "speaker-diarization"
     var diarizerDirectory: URL { directory.appendingPathComponent(Self.diarizerFolder) }
 
-    public static let names = ["asr", "diarizer"]
+    /// The final transcriber after a meeting (Cohere Transcribe 2.0 Nano, with word timestamps): FluidAudio's own
+    /// folder for the repo, `cohere-transcribe-2.0-nano/q8`.
+    static let cohereRepo = Repo.cohereTranscribe2NanoCoreml
+    var cohereDirectory: URL { directory.appendingPathComponent(Self.cohereRepo.folderName) }
+
+    /// Every model the engine knows. `required` are the ones without which nothing runs (Parakeet, also the live
+    /// windows', and the diarizer); `cohere` is the better transcriber after the meeting, used once it is here.
+    public static let names = ["asr", "diarizer", "cohere"]
+    public static let required = ["asr", "diarizer"]
 
     public func isReady(_ name: String) -> Bool {
         switch name {
@@ -141,6 +154,10 @@ public struct ModelStore: Sendable {
                          "PldaRho.mlmodelc", "plda-parameters.json"]
             return files.allSatisfy {
                 FileManager.default.fileExists(atPath: diarizerDirectory.appendingPathComponent($0).path)
+            }
+        case "cohere":
+            return ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps.allSatisfy {
+                FileManager.default.fileExists(atPath: cohereDirectory.appendingPathComponent($0).path)
             }
         default:
             return false
@@ -154,9 +171,17 @@ public struct ModelStore: Sendable {
 
 // MARK: - Recognizer
 
-/// Turns 16 kHz mono samples into token timings, times from the first sample.
+/// Turns 16 kHz mono samples into token timings, times from the first sample. `language` ("de", "en", …; nil:
+/// detect) is a hint a recognizer may ignore (Parakeet has no language setting).
 public protocol Recognizer: Sendable {
     func recognize(_ samples: [Float]) async throws -> [TokenTiming]
+    func recognize(_ samples: [Float], language: String?) async throws -> [TokenTiming]
+}
+
+extension Recognizer {
+    public func recognize(_ samples: [Float], language: String?) async throws -> [TokenTiming] {
+        try await recognize(samples)
+    }
 }
 
 /// Parakeet v3 through FluidAudio.
@@ -169,6 +194,34 @@ public final class ParakeetRecognizer: Recognizer, @unchecked Sendable {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let result = try await manager.transcribe(samples, decoderState: &state)
         return result.tokenTimings ?? []
+    }
+}
+
+/// Cohere Transcribe 2.0 Nano through FluidAudio: the whole file in one call (35 s windows, stitched), verbatim
+/// (fillers kept, as Parakeet writes them). Its token timings are one per word ("▁" + the word), so `words(from:)`
+/// and `sentences` take them as they take Parakeet's. Their confidence (the mean CTC posterior of the word's labels)
+/// underflows to 0 for every word in FluidAudio 0.18.7 (the alignment head's logits reach ±2000), so it is left out:
+/// unknown, not unsure.
+public final class CohereRecognizer: Recognizer, @unchecked Sendable {
+    private let models: CoherePipeline.LoadedModels
+    private let pipeline = CoherePipeline()
+    init(models: CoherePipeline.LoadedModels) { self.models = models }
+
+    public func recognize(_ samples: [Float]) async throws -> [TokenTiming] {
+        try await recognize(samples, language: nil)
+    }
+
+    public func recognize(_ samples: [Float], language: String?) async throws -> [TokenTiming] {
+        let result = try await pipeline.transcribeLong(
+            audio: samples, models: models, language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
+            transcriptMode: .verbatim)
+        guard let tokens = result.tokenTimings else {
+            throw EngineError("cohere: no word timings (\(result.alignmentError ?? "the alignment heads did not load"))")
+        }
+        return tokens.map {
+            TokenTiming(token: $0.token, tokenId: $0.tokenId, startTime: $0.startTime, endTime: $0.endTime,
+                        confidence: unknownConfidence)
+        }
     }
 }
 
@@ -186,10 +239,11 @@ func preparedForModel(_ samples: [Float]) -> [Float]? {
 }
 
 /// Segments of a WAV (or a slice of it); `[]` without a model call when it holds too little audio.
-public func transcribeFile(_ url: URL, start: Int?, end: Int?, with recognizer: Recognizer) async throws -> [Segment] {
+public func transcribeFile(_ url: URL, start: Int?, end: Int?, language: String? = nil,
+                           with recognizer: Recognizer) async throws -> [Segment] {
     let samples = try readWav(url, start: start, end: end)
     guard let ready = preparedForModel(samples) else { return [] }
-    return sentences(try await recognizer.recognize(ready))
+    return sentences(try await recognizer.recognize(ready, language: language))
 }
 
 // MARK: - Commands
@@ -197,14 +251,17 @@ public func transcribeFile(_ url: URL, start: Int?, end: Int?, with recognizer: 
 final class SpeechEngine: @unchecked Sendable {
     let store: ModelStore
     private let makeRecognizer: (() async throws -> Recognizer)?
+    private let makeCohere: (() async throws -> Recognizer)?
     private var recognizer: Recognizer?
+    private var cohere: Recognizer?
 
-    init(store: ModelStore, recognizer: (() async throws -> Recognizer)?) {
+    init(store: ModelStore, recognizer: (() async throws -> Recognizer)?, cohere: (() async throws -> Recognizer)? = nil) {
         self.store = store
         self.makeRecognizer = recognizer
+        self.makeCohere = cohere
     }
 
-    /// Loaded on first use and kept. Never downloads: that is `prepare`'s job.
+    /// Parakeet, loaded on first use and kept. Never downloads: that is `prepare`'s job.
     func loadedRecognizer() async throws -> Recognizer {
         if let r = recognizer { return r }
         let r: Recognizer
@@ -212,14 +269,32 @@ final class SpeechEngine: @unchecked Sendable {
             r = try await make()
         } else {
             guard store.isReady("asr") else { throw EngineError("models missing: asr") }
-            // A load must never download: that is `prepare`'s job.
-            let was = ModelHub.offlineMode
-            ModelHub.offlineMode = true
-            defer { ModelHub.offlineMode = was }
-            r = try await loadParakeet(directory: store.asrDirectory)
+            r = try await Self.offline { try await self.loadParakeet(directory: self.store.asrDirectory) }
         }
         recognizer = r
         return r
+    }
+
+    /// Cohere Transcribe Nano, loaded on first use and kept. Never downloads.
+    func loadedCohere() async throws -> Recognizer {
+        if let r = cohere { return r }
+        let r: Recognizer
+        if let make = makeCohere {
+            r = try await make()
+        } else {
+            guard store.isReady("cohere") else { throw EngineError("models missing: cohere") }
+            r = try await Self.offline { try await self.loadCohere() }
+        }
+        cohere = r
+        return r
+    }
+
+    /// A load must never download: that is `prepare`'s job.
+    private static func offline<T>(_ load: () async throws -> T) async rethrows -> T {
+        let was = ModelHub.offlineMode
+        ModelHub.offlineMode = true
+        defer { ModelHub.offlineMode = was }
+        return try await load()
     }
 
     private func loadParakeet(directory: URL) async throws -> Recognizer {
@@ -227,6 +302,14 @@ final class SpeechEngine: @unchecked Sendable {
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
         return ParakeetRecognizer(manager: manager)
+    }
+
+    private func loadCohere() async throws -> Recognizer {
+        let dir = store.cohereDirectory
+        let models = try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir,
+                                                         model: .transcribe2Nano, wordTimestamps: true)
+        guard models.alignment != nil else { throw EngineError("models missing: cohere (its word timestamp heads)") }
+        return CohereRecognizer(models: models)
     }
 
     func prepare(_ requested: Any?, emit: Emitter) async throws -> [String: Any] {
@@ -256,6 +339,13 @@ final class SpeechEngine: @unchecked Sendable {
                     recognizer = try await loadParakeet(directory: store.asrDirectory)
                     emit.progress(1, phase: "loading")
                 }
+            case "cohere":
+                try await ModelHub.download(ModelStore.cohereRepo, to: store.directory, progressHandler: report)
+                if cohere == nil {  // the first load compiles it for the Neural Engine: done here, not after a meeting
+                    emit.progress(0, phase: "loading")
+                    cohere = try await loadCohere()
+                    emit.progress(1, phase: "loading")
+                }
             default:  // diarizer: loading downloads and compiles what is missing
                 _ = try await OfflineDiarizerModels.load(from: store.directory, progressHandler: report)
             }
@@ -263,19 +353,24 @@ final class SpeechEngine: @unchecked Sendable {
         return ["ready": names.filter { store.isReady($0) }]
     }
 
+    /// `model`: "parakeet" (the default) or "cohere"; `language` ("de", "en", …) a hint for Cohere, nil: detect.
     func transcribe(_ args: [String: Any]) async throws -> [String: Any] {
         guard let wav = args["wav"] as? String else { throw EngineError("transcribe needs a wav path") }
         let start = try optionalInt(args["start"], "start"), end = try optionalInt(args["end"], "end")
         if let start, start < 0 { throw EngineError("start must not be negative") }
         if let start, let end, end < start { throw EngineError("end must not be before start") }
+        let model = try optionalString(args["model"], "model") ?? "parakeet"
+        guard ["parakeet", "cohere"].contains(model) else { throw EngineError("unknown model: \(model)") }
+        let language = try optionalString(args["language"], "language")
         let url = URL(fileURLWithPath: wav)
         // Check the file before the model, so a bad path says so even without models.
         guard FileManager.default.fileExists(atPath: url.path) else { throw EngineError("no such file: \(wav)") }
-        let r = try await loadedRecognizer()
-        let segments = try await transcribeFile(url, start: start, end: end, with: r)
-        return ["segments": segments.map(\.json)]
+        let r = model == "cohere" ? try await loadedCohere() : try await loadedRecognizer()
+        let segments = try await transcribeFile(url, start: start, end: end, language: language, with: r)
+        return ["segments": segments.map(\.json), "model": model]
     }
 
+    /// The live worker's windows: always Parakeet (fast, made for short windows).
     func transcribeWindow(_ args: [String: Any]) async throws -> [String: Any] {
         guard let b64 = args["pcm"] as? String, let data = Data(base64Encoded: b64), data.count % 4 == 0 else {
             throw EngineError("transcribe_window needs pcm: base64 of float32 little-endian samples")
@@ -287,6 +382,13 @@ final class SpeechEngine: @unchecked Sendable {
         let r = try await loadedRecognizer()
         return ["words": words(from: try await r.recognize(ready)).map(\.json)]
     }
+}
+
+/// A string argument, or nil when absent or empty; anything else is an error.
+func optionalString(_ value: Any?, _ name: String) throws -> String? {
+    guard let value, !(value is NSNull) else { return nil }
+    guard let text = value as? String else { throw EngineError("\(name) must be a string") }
+    return text.isEmpty ? nil : text
 }
 
 /// An integer argument, or nil when absent; anything else is an error.

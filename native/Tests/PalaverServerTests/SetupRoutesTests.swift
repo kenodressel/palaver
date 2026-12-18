@@ -223,7 +223,7 @@ private func obj(_ fields: [(String, JSONValue)]) -> JSONValue { .object(fields)
         // The downloads with their sizes.
         let d = page["downloads"]
         #expect((d?["needed"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue } == ["speech", "gemma", "e5"])
-        #expect(abs((d?["total_gb"]?.doubleValue ?? 0) - (0.5 + 8.3 + 0.47)) < 1e-9)
+        #expect(abs((d?["total_gb"]?.doubleValue ?? 0) - (1.1 + 8.3 + 0.47)) < 1e-9)
         #expect(d?["free_disk_gb"] == .double(120))
         #expect(dumps(d?["status"]) == #"{"running": false, "models": []}"#)  // nothing starts by itself
         #expect(d?["hf_token"] == nil)  // the speech models come without an account
@@ -242,7 +242,7 @@ private func obj(_ fields: [(String, JSONValue)]) -> JSONValue { .object(fields)
         var by: [String: JSONValue] = [:]
         for c in page["summary"]?.arrayValue ?? [] { by[c["name"]!.stringValue!] = c }
         #expect(by["Microphone"]?["status"] == .string("ok"))
-        #expect(by["Speech models"]?["status"] == .string("warn") && by["Speech models"]?["fix"]?.stringValue?.contains("0.5 GB") == true)
+        #expect(by["Speech models"]?["status"] == .string("warn") && by["Speech models"]?["fix"]?.stringValue?.contains("1.1 GB") == true)
         #expect(by["Claude Code access"]?["status"] == .string("warn"))
 
         // Storage and privacy say where things are.

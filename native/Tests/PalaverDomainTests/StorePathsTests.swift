@@ -48,7 +48,7 @@ import Testing
 
     @Test func configReadsLanguageAndTranscriber() {
         let d = Config(toml: "")
-        #expect(d.language == "auto" && d.transcriber == "parakeet" && d.claudePath == nil)
+        #expect(d.language == "auto" && d.transcriber == "cohere-nano" && d.claudePath == nil)
         let c = Config(toml: "[model]\nlanguage = \"de\"\ntranscriber = \"whisper\"\n[notes]\nclaude = \"/opt/claude\"\n")
         #expect(c.language == "de" && c.transcriber == "whisper" && c.claudePath == "/opt/claude")
     }

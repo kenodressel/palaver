@@ -15,7 +15,8 @@ import PalaverDomain
 /// #60), and is removed when the queue is empty.
 public final class SetupDownloads: @unchecked Sendable {
     /// The speech models' download as one progress: each model's share of it.
-    public static let SPEECH_SHARE: [(name: String, weight: Double)] = [("asr", 0.95), ("diarizer", 0.05)]
+    /// By size: Parakeet ~460 MB, the diarizer ~20 MB, Cohere Transcribe Nano ~570 MB.
+    public static let SPEECH_SHARE: [(name: String, weight: Double)] = [("asr", 0.44), ("diarizer", 0.02), ("cohere", 0.54)]
     /// Where each phase of a model's own progress falls in that model's share.
     public static let SPEECH_PHASES = PyDict<(Double, Double)>([
         ("downloading", (0.0, 0.8)), ("compiling", (0.8, 0.95)), ("loading", (0.95, 1.0)),
@@ -64,7 +65,7 @@ public final class SetupDownloads: @unchecked Sendable {
                 try SetupDownloads.fetchFromHub(repo: ModelCatalog.repoFor(m), hub: hub, token: token)
             }
         }, progress: { ModelCatalog.downloadProgress($0, stores: stores) },
-        done: { m in ModelCatalog.modelHere(m, repo: ModelCatalog.repoFor(m), speechHere: speech.here, stores: stores) },
+        done: { m in ModelCatalog.modelHere(m, repo: ModelCatalog.repoFor(m), speechHere: speech.complete, stores: stores) },
         repoOf: ModelCatalog.repoFor, marker: stores.downloadingModels)
     }
 

@@ -24,7 +24,7 @@ private func run(_ lines: [String]) async throws -> [[String: Any]] {
     #expect(r[0]["fluidaudio"] as? String == "0.18.7")
     #expect(r[0]["engine"] as? String == "9.9.9")
     let models = r[0]["models"] as? [String: Bool]
-    #expect(models?.keys.sorted() == ["asr", "diarizer"])
+    #expect(models?.keys.sorted() == ["asr", "cohere", "diarizer"])
 }
 
 @Test func badJsonAndAnUnknownCommandAreErrorsNotACrash() async throws {
