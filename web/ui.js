@@ -33,10 +33,12 @@ export class UndoHistory {
   constructor(limit = 20) {
     this.limit = limit;
     this.entries = [];
+    this.redos = [];
   }
 
   push(entry) {
     this.entries.push(entry);
+    this.redos.length = 0;
     if (this.entries.length > this.limit) this.entries.splice(0, this.entries.length - this.limit);
   }
 
@@ -58,6 +60,15 @@ export class UndoHistory {
     const entry = this.entries.pop();
     if (!entry) return null;
     await entry.undo();
+    if (entry.redo) this.redos.push(entry);
+    return entry.label;
+  }
+
+  async redoLast() {
+    const entry = this.redos.pop();
+    if (!entry?.redo) return null;
+    await entry.redo();
+    this.entries.push(entry);
     return entry.label;
   }
 
@@ -135,7 +146,7 @@ function showToast(text, opts = {}, ms = TOAST_MS) {
       } catch {
         ok = false;
       }
-      if (current === t) showToast(ok ? "Undone" : "Can't undo this any more", {}, ok ? SHORT_MS : TOAST_MS);
+      if (current === t) showToast(ok ? (opts.label ? `Undone: ${opts.label}` : "Undone") : "Can't undo this any more", {}, ok ? SHORT_MS : TOAST_MS);
     });
     buttons.push(button);
   }
@@ -204,7 +215,7 @@ export function remember(label, undo, { text, action } = {}) {
   const entry = { label, undo };
   history.push(entry);
   // Already taken by ⌘Z (done or running): nothing left for the toast to undo.
-  toast(text || label, { action, undo: async () => { if (history.remove(entry)) await undo(); } });
+  toast(text || label, { action, label, undo: async () => { if (history.remove(entry)) await undo(); } });
   return entry;
 }
 
@@ -219,9 +230,25 @@ export function undo() {
   undoing = undoing.then(async () => {
     try {
       const label = await history.undoLast();
-      showToast(label === null ? "Nothing to undo" : "Undone", {}, SHORT_MS);
+      showToast(label === null ? "Nothing to undo" : `Undone: ${label}`, {}, SHORT_MS);
     } catch {
       showToast("Can't undo this any more", {}, TOAST_MS);
+    }
+  });
+  return undoing;
+}
+
+export function redo() {
+  if (typeof document !== "undefined" && isTextField(document.activeElement)) {
+    document.execCommand("redo");
+    return Promise.resolve();
+  }
+  undoing = undoing.then(async () => {
+    try {
+      const label = await history.redoLast();
+      showToast(label === null ? "Nothing to redo" : `Redone: ${label}`, {}, SHORT_MS);
+    } catch {
+      showToast("Can't redo this any more", {}, TOAST_MS);
     }
   });
   return undoing;

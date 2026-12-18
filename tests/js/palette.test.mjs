@@ -49,7 +49,7 @@ test("paletteCommands: what applies to the open meeting, with its shortcut", () 
       "deleteAudio", "trash"]);
   assert.equal(c.find((x) => x.id === "rename").label, "Rename Meeting");  // "Rename…" in the ⋯ menu
   assert.deepEqual(c.find((x) => x.id === "trash"), { kind: "command", id: "trash", label: "Move to Trash", shortcut: "⌘⌫", danger: true });
-  assert.equal(c.find((x) => x.id === "writeNotes").label, "Rewrite notes");
+  assert.equal(c.find((x) => x.id === "writeNotes").label, "Rewrite summary");
   assert.equal(c.find((x) => x.id === "joinPrevious").shortcut, "⌘J");
   assert.deepEqual(paletteCommands(null), []);
 });

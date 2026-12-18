@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { placeOf, hashOf, SETUP_STEPS, setupStepAfter, setupStepBefore, recommendedChanges,
   chosenChanges, gbText, downloadsText, downloadProgress, permissionText, recommendedHint,
-  setupOfferText, testRecordingText, seedChecked, optionLabel, stepButtons, engineOptions, sendsText }
+  setupOfferText, testRecordingText, seedChecked, seedSelect, optionLabel, stepButtons, engineOptions, sendsText }
   from "../../web/logic.js";
 
 const rec = (id, step, value, current, extra = {}) => ({
@@ -141,6 +141,23 @@ test("the test recording, said plainly, never about headphones", () => {
 test("glossary terms from the calendar start unticked: only an explicit Add adds them", () => {
   const terms = [{ term: "Contoso", kind: "organization", count: 3 }, { term: "Northwind", kind: "title", count: 1 }];
   assert.deepEqual(seedChecked(terms), new Set());
+});
+
+test("bulk selection toggles all terms, people, or organizations at once (#44)", () => {
+  const terms = [
+    { term: "Anna Huber", kind: "person" },
+    { term: "Ben Weiss", kind: "person" },
+    { term: "Contoso", kind: "organization" },
+    { term: "Northwind", kind: "title" },
+  ];
+  assert.deepEqual(seedSelect(terms, new Set(), "all"), new Set(["Anna Huber", "Ben Weiss", "Contoso", "Northwind"]));
+  const people = seedSelect(terms, new Set(), "person");
+  assert.deepEqual(people, new Set(["Anna Huber", "Ben Weiss"]));
+  const withOrgs = seedSelect(terms, people, "organization");
+  assert.deepEqual(withOrgs, new Set(["Anna Huber", "Ben Weiss", "Contoso"]));
+  // Toggling people again removes only people, keeping organizations.
+  assert.deepEqual(seedSelect(terms, withOrgs, "person"), new Set(["Contoso"]));
+  assert.deepEqual(seedSelect(terms, withOrgs, "none"), new Set());
 });
 
 test("an option's label says when it is the recommendation and the current choice", () => {

@@ -135,6 +135,14 @@ import Testing
         let second = Glossary.current(stores: stores)
         #expect(second !== first && second.apply("Nordwind") == "Northwind")
         #expect(Glossary.current(stores: stores) === second)
+
+        // Saving also writes the versioned read-only export for external apps (#52), without internal ids or rejected keys.
+        let exported = try #require(PythonJSON.read(stores.glossaryExport))
+        #expect(exported["version"] == .int(1) && exported["source"] == .string("palaver"))
+        #expect(exported["rejected"] == nil)
+        #expect(exported["entries"] == .array([
+            .object([("term", .string("Northwind")), ("variants", .strings(["Nordwind"]))]),
+        ]))
     }
 
     @Test func aBrokenOrOddFileReadsAsEmptyAndOtherKeysKeepTheirPlace() throws {

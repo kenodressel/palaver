@@ -1,6 +1,6 @@
 // Meetings: list, notes, transcript and speakers of every recording.
 
-import { $, h, toast, remember, history as undoHistory, commands, isEditable, busy, leave, flash, menu, menuOpen, moreButton,
+import { $, h, toast, remember, redo, history as undoHistory, commands, isEditable, busy, leave, flash, menu, menuOpen, moreButton,
   play, usage, tracked } from "./ui.js";
 import { meetingCommands, nextAfter, laneCommands, laneLines, linesText, namingText, withName, clock, roomText, roomNameText,
   unknownText,
@@ -17,7 +17,7 @@ import { meetingCommands, nextAfter, laneCommands, laneLines, linesText, namingT
   noteKind, relatedOnly, firstMoment, chipRemoved, untranscribedText, memoryRows, memoryTotalText, memoryPolling,
   sizeText, storageTotalText, audioDaysLabel, audioDaysConfirm,
   SETUP_STEPS, setupStepAfter, setupStepBefore, stepButtons, gbText, downloadsText,
-  downloadProgress, permissionText, recommendedHint, setupOfferText, testRecordingText, seedChecked,
+  downloadProgress, permissionText, recommendedHint, setupOfferText, testRecordingText, seedChecked, seedSelect,
   optionLabel, liveCoachFor, liveStatus, speakingText, questionsNote, questionButton,
   answerButton, answerHeading, answerNote,
   heartbeat, notesFromJobs,
@@ -38,7 +38,8 @@ import { needsSummary, needCards, needQuestion, startsInText, cutAtPointer, navC
   paletteRecent, paletteRecentShown, labelDisplay, meetingTabs, meetingTab, TAB_LABELS } from "./logic.js";
 import { togglePalette, paletteOpen } from "./palette.js";
 // Report a Problem and the usage counts (#59).
-import { reportMeeting, reportDraft, reportDoneText, actionCatalog, exportedText, heardSpellings } from "./logic.js";
+import { reportMeeting, reportDraft, reportDoneText, actionCatalog, exportedText, heardSpellings,
+  VARIANT_COLLAPSE, groupSuggestions, suggestionHeading, reviewQuestions } from "./logic.js";
 // Export and import of a meeting (#58).
 import { inferredText, importedLine, importedText, GLOBAL_COMMANDS, sourceName, sourceTitle } from "./logic.js";
 // Follow-ups after a call (#18).
@@ -285,10 +286,10 @@ function renderFilter() {
   if (key === renderFilter.key) return; // the list refreshes often; keep an open menu open
   renderFilter.key = key;
   const option = (value, label) => h("option", { value, selected: value === state.filter }, label);
-  $("#filter").replaceChildren(option("", "All meetings"),
+  $("#filter").replaceChildren(...[option("", "All meetings"),
     groups.length ? h("optgroup", { label: "Projects" }, groups.map(([name, n, id]) => option(`p:${id}`, `${name} (${n})`))) : null,
     series.length ? h("optgroup", { label: "Series" }, series.map(([name, n, id]) => option(`s:${id}`, `${name} (${n})`))) : null,
-    names.length ? h("optgroup", { label: "People" }, names.map(([name, n]) => option(`n:${name}`, `${name} (${n})`))) : null);
+    names.length ? h("optgroup", { label: "People" }, names.map(([name, n]) => option(`n:${name}`, `${name} (${n})`))) : null].filter(Boolean));
   if (state.filter && !$("#filter").value) state.filter = ""; // its project, series or person is gone
 }
 
@@ -318,7 +319,7 @@ function todoLine(m) {
   if (m.status !== "ready") return null;
   const todo = [];
   if (m.unnamed) todo.push(`${m.unnamed} to name`);
-  if (!m.has_notes) todo.push("no notes");
+  if (!m.has_notes) todo.push("no summary");
   else if (m.notes_stale) todo.push("notes out of date");
   return todo.length ? h("span", { class: "item-todo" }, todo.join(" · ")) : null;
 }
@@ -439,7 +440,8 @@ function resultItem(r, current) {
     } },
     h("span", { class: "hit-time" }, clock(x.start)), " ",
     h("span", { class: "hit-who" }, `${x.speaker}: `), marked ? mark(x.text, words) : clipText(x.text));
-  const note = (x, marked) => h("span", { class: "hit hit-note" },
+  const note = (x, marked) => h("button", { type: "button", class: "hit hit-note", title: "Open Summary",
+    onclick: (e) => { e.stopPropagation(); openMeeting(r.id, null, { tab: "notes" }); } },
     h("span", { class: "hit-kind" }, noteKind(x)), " ", marked ? mark(x.text, words, "strong") : clipText(x.text));
   return h("div", { class: "item result", "data-id": r.id, "aria-current": String(r.id === current),
     onclick: () => openMeeting(r.id, firstMoment(r)), oncontextmenu: (e) => listMenu(r, e) },
@@ -567,6 +569,7 @@ async function openMeeting(id, at, { how = "push", tab = null } = {}) {
   state.lastMeeting = id;
   const known = state.meetings.find((x) => x.id === id);
   if (known) keepRecent({ kind: "meeting", id, label: known.title || fallbackTitle(known) });
+  setShowList(false);
   setView("meetings");
   try {
     const m = await api(`/api/meetings/${encodeURIComponent(id)}`);
@@ -1054,17 +1057,24 @@ const ACTIONS = tracked("meeting", {
   trash: (m, from) => trashMeeting(m, from),
 });
 
-// The ⋯ menu, in the spec's order: Move to Trash last, red, after a separator.
-const MENU_ORDER = ["transcribe", "rename", "changeEvent", "joinPrevious", "joinNext", "split", "speakersAgain", "reviewAgain",
-  "export", "markdown",
-  "notionOpen", "notionUpload", "localOnly",
-  "shared", "addToSeries", "leaveSeries", "forgetSeries", "forgetLinkedSeries", "report", null, "deleteAudio", "trash"];
+// The ⋯ menu, grouped by intent: Organize | Transcript & Review | Export & Share | Danger.
+const MENU_ORDER = [
+  "rename", "changeEvent", "addToSeries", "leaveSeries", "forgetSeries", "forgetLinkedSeries", "joinPrevious", "joinNext", "split",
+  null,
+  "transcribe", "speakersAgain", "shared", "localOnly", "reviewAgain",
+  null,
+  "export", "markdown", "notionOpen", "notionUpload", "report",
+  null,
+  "deleteAudio", "trash",
+];
 function itemsFor(m, from) {
   const c = meetingCommands(m);
-  return MENU_ORDER.filter((name) => !name || !c[name].hidden).map((name) => name && {
+  const raw = MENU_ORDER.filter((name) => !name || !c[name].hidden).map((name) => name && {
     label: c[name].label, shortcut: c[name].shortcut, danger: c[name].danger, disabled: !c[name].enabled,
     icon: icon(ICONS[name]), run: () => ACTIONS[name](m, from),
   });
+  // Collapse consecutive or edge separators when a whole group is hidden.
+  return raw.filter((item, i, arr) => item || (i > 0 && i < arr.length - 1 && arr[i - 1]));
 }
 
 // The native menu bar and the keys run these against the open meeting.
@@ -1408,7 +1418,8 @@ function renderInvitees(m, tokens) {
   const all = state.allInvitees === m.id || tokens.length <= INVITEES_SHOWN + 1;
   const shown = all ? tokens : tokens.slice(0, INVITEES_SHOWN);
   return h("div", { class: "invitees", role: "group", "aria-label": "Invited, from your calendar" },
-    shown.map((t) => personToken(t.name, t.color, { title: t.title })),
+    shown.map((t) => h("button", { type: "button", class: "link person-link", title: `${t.title || t.name} · open in People`,
+      onclick: () => openPeople(t.name) }, personToken(t.name, t.color))),
     shown.length < tokens.length ? h("button", { type: "button", class: "btn btn-quiet small more-invitees",
       onclick: () => { state.allInvitees = m.id; renderMeeting(); } }, `+${tokens.length - shown.length} more`) : null);
 }
@@ -1625,7 +1636,11 @@ function addRibbonCut(ribbon, m, duration) {
   ribbon.append(cut);
   ribbon.addEventListener("pointermove", (e) => {
     const track = ribbon.querySelector(".track");
-    if (!track || e.target.closest?.(".menu")) return;
+    // Only show hover cut line when Option/Alt is held or Split mode is already open (don't fight click-to-seek).
+    if (!track || (!e.altKey && state.cutAt == null) || e.target.closest?.(".menu")) {
+      cut.hidden = true;
+      return;
+    }
     const r = track.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.target.closest?.(".hints, .ribbon-foot")) {
       if (!cut.contains(e.target)) cut.hidden = true;
@@ -1640,13 +1655,18 @@ function addRibbonCut(ribbon, m, duration) {
     cut.hidden = false;
   });
   ribbon.addEventListener("pointerleave", () => { cut.hidden = true; });
-  addEventListener("resize", () => { cut.hidden = true; }, { passive: true });  // its place is stale then
+  const hideOnResize = () => {
+    if (!ribbon.isConnected) { removeEventListener("resize", hideOnResize); return; }
+    cut.hidden = true;
+  };
+  addEventListener("resize", hideOnResize, { passive: true });  // its place is stale then
 }
 
-// The round ▶ beside a name field: plays a few seconds of the voice. While that sample plays it is a
-// stop button (#22); `key` says which sample is this button's (speakerKey, clipKey).
-function playVoiceButton(label, onPlay, key) {
-  const button = h("button", { type: "button", class: "icon-btn voice-play", "data-voice-key": key, "data-label": label,
+// The round ▶ beside a name field (or a labeled "▶ Play voice" pill on question cards): plays a few seconds of the voice.
+// While that sample plays it is a stop button (#22); `key` says which sample is this button's (speakerKey, clipKey).
+function playVoiceButton(label, onPlay, key, { text = null } = {}) {
+  const button = h("button", { type: "button", class: text ? "btn small voice-play voice-play-pill" : "icon-btn voice-play",
+    "data-voice-key": key, "data-label": label, "data-text": text || "",
     onclick: () => (voicePlaying(key) ? stopVoice() : onPlay()) });
   showVoiceButton(button);
   return button;
@@ -1659,7 +1679,9 @@ function showVoiceButton(button) {
   button.classList.toggle("playing", playing);
   button.title = playing ? "Stop" : "Play voice";
   button.setAttribute("aria-label", playing ? button.dataset.label.replace(/^Play\b/, "Stop") : button.dataset.label);
-  button.replaceChildren(h("span", { class: playing ? "mini-stop" : "mini-play" }));
+  const text = button.dataset.text;
+  button.replaceChildren(h("span", { class: playing ? "mini-stop" : "mini-play" }),
+    ...(text ? [h("span", {}, playing ? "Stop" : text)] : []));
 }
 
 // A lane's ⋯: Rename, Play Voice, Merge Into…, Not <Name>, Don't Know Who This Is, and Not a Speaker in red.
@@ -2055,11 +2077,14 @@ function renderNotes(m, color) {
   const n = m.notes;
   const wrap = h("section", { class: "notes" });
   if (m.status === "recording") {
-    wrap.append(h("div", { class: "notes-empty" }, "This meeting is still being recorded. Notes are written when it ends."));
+    wrap.append(h("div", { class: "notes-empty" },
+      m.finishing
+        ? "The recording has ended — finishing the transcript. Summary follows once it’s ready."
+        : "This meeting is still being recorded. A summary is written when it ends."));
     return wrap;
   }
   if (m.status === "processing") {
-    wrap.append(h("div", { class: "notes-empty" }, "The recording is being transcribed. Notes follow in a minute or two."));
+    wrap.append(h("div", { class: "notes-empty" }, "The recording is being transcribed. Summary follows in a minute or two."));
     return wrap;
   }
   if (m.status === "failed" || m.status === "waiting") {  // the audio is kept: it can be transcribed again
@@ -2071,20 +2096,21 @@ function renderNotes(m, color) {
   }
   if (state.error) wrap.append(h("p", { class: "notes-empty error" }, state.error));
   if (state.writing.has(m.id)) wrap.append(writingBar(m.id));
-  wrap.append(templateRow(m));
+  const tpl = templateRow(m);
+  if (tpl) wrap.append(tpl);
   if (!n) {
     wrap.append(h("div", { class: "notes-empty" },
-      h("p", {}, "No notes for this meeting yet."),
+      h("p", {}, "No summary for this meeting yet."),
       m.status === "ready" ? h("button", { class: "btn", disabled: state.writing.has(m.id), onclick: () => writeNotes(m.id) },
-        writingText(m.id) ? "Writing notes…" : "Write notes") : null));
+        writingText(m.id) ? "Writing summary…" : "Write summary") : null));
     return wrap;
   }
   if (m.notes_stale) {
     wrap.append(h("div", { class: "stale" },
-      h("span", {}, m.notes_stale_reason === "my_notes" ? "Your notes changed after these notes were written."
-        : m.notes_stale_reason === "shared" ? "Who shared one microphone changed after these notes were written."
-          : "The transcript changed after these notes were written."),
-      h("button", { class: "btn", disabled: state.writing.has(m.id), onclick: () => writeNotes(m.id) }, writingText(m.id) ? "Writing notes…" : "Rewrite notes")));
+      h("span", {}, m.notes_stale_reason === "my_notes" ? "Your notes changed after this summary was written."
+        : m.notes_stale_reason === "shared" ? "Who shared one microphone changed after this summary was written."
+          : "The transcript changed after this summary was written."),
+      h("button", { class: "btn", disabled: state.writing.has(m.id), onclick: () => writeNotes(m.id) }, writingText(m.id) ? "Writing summary…" : "Rewrite summary")));
   }
   // The meeting's people in their colour wherever the notes name them; a next step's owner as a person token.
   const people = meetingPeople(m);
@@ -2131,13 +2157,14 @@ function followUpsRow(m) {
     h("button", { type: "button", class: "btn btn-quiet small", title: f ? recapTitle(f.recap_to) : null,
       onclick: (e) => draftRecap(m, e.currentTarget) }, "Draft Recap Email"));
   if (!f) return row;
-  const ready = f.targets.filter((t) => !t.problem);
+  const ready = (f.targets || []).filter((t) => !t.problem);
   for (const t of ready) {
     const b = followUpButton(f, t, state.followUpsOthers);
     row.append(h("button", { type: "button", class: "btn btn-quiet small", "data-target": t.id, disabled: b.disabled,
       title: b.title, onclick: (e) => sendFollowUps(m, t, e.currentTarget) }, b.label));
   }
-  const others = f.steps.some((s) => !s.mine);
+  const steps = f.steps || [];
+  const others = steps.some((s) => !s.mine);
   if (ready.length && others && !f.local_only) {
     row.append(h("label", { class: "follow-ups-others meta" },
       h("input", { type: "checkbox", checked: state.followUpsOthers,
@@ -2146,7 +2173,7 @@ function followUpsRow(m) {
   }
   if (f.local_only && ready.length) {
     row.append(h("span", { class: "meta" }, "Kept on this Mac: next steps don't go to Todoist or Notion."));
-  } else if (!ready.length && f.steps.length) {
+  } else if (!ready.length && steps.length) {
     row.append(h("a", { class: "meta link", href: "#/settings/follow-ups" }, "Next steps to Todoist or Notion…"));
   }
   return row;
@@ -2199,7 +2226,7 @@ async function sendFollowUps(m, t, button) {
 const youMark = () => h("span", { class: "you-mark", title: "From your notes" }, "you");
 
 function renderTranscript(m, color) {
-  const wrap = h("section", { class: "transcript" });
+  const wrap = h("section", { class: `transcript${m.has_audio ? "" : " no-audio"}` });
   if (!m.transcript.length) {
     wrap.append(h("div", { class: "notes-empty" }, m.status === "ready" ? "Nobody said anything in this recording."
       : m.live ? "The first minute is being transcribed. Text appears here as the meeting goes on."
@@ -3203,7 +3230,7 @@ function templateRow(m) {
     "aria-expanded": "false", title: TEMPLATE_FROM[t.from] || null, disabled: state.writing.has(m.id),
     onclick: (e) => openTemplateMenu(m, e.currentTarget) }, `Template: ${t.name}`, h("span", { "aria-hidden": "true" }, " ▾"));
   const other = m.notes && m.notes_template && m.notes_template.id !== t.id
-    ? h("span", { class: "meta template-other" }, `These notes were written with ${m.notes_template.name}.`) : null;
+    ? h("span", { class: "meta template-other" }, `This summary was written with ${m.notes_template.name}.`) : null;
   return h("div", { class: "template-row" }, picker, other, templateAsk(m));
 }
 
@@ -3334,6 +3361,7 @@ function appearance(x, label) {
       h("button", { class: "link", title: `Open ${p.name}`, onclick: () => openProjects(p.id) }, p.name)])));
 }
 
+let peopleFilter = "";
 function renderPeople() {
   const d = state.directory;
   const page = h("article", { class: "meeting people" }, h("h1", {}, "People"),
@@ -3343,6 +3371,24 @@ function renderPeople() {
     $("#main").replaceChildren(page);
     return;
   }
+
+  const filterInput = h("input", { type: "search", class: "search", value: peopleFilter, placeholder: "Filter people or organizations…",
+    "aria-label": "Filter people or organizations",
+    oninput: (e) => {
+      peopleFilter = e.target.value;
+      const q = peopleFilter.trim().toLowerCase();
+      for (const grp of page.querySelectorAll("[data-org-group]")) {
+        let shown = 0;
+        const orgText = (grp.dataset.orgName || "").toLowerCase();
+        for (const card of grp.querySelectorAll(".person")) {
+          const match = !q || orgText.includes(q) || (card.dataset.person || "").toLowerCase().includes(q);
+          card.hidden = !match;
+          if (match) shown += 1;
+        }
+        grp.hidden = shown === 0;
+      }
+    } });
+  if (d.people.length > 3) page.append(h("div", { class: "page-filter" }, filterInput));
 
   if (d.unknown.length) {
     page.append(h("h2", {}, "Heard in several meetings, no name yet"));
@@ -3369,20 +3415,30 @@ function renderPeople() {
       h("p", { class: "notes-empty" }, "Nobody has a name yet. Name a speaker in a meeting, or a voice above."));
   }
   // Everyone under their organization, the biggest first; who has none comes last.
+  const q = peopleFilter.trim().toLowerCase();
   for (const group of peopleByOrg(d)) {
     const o = group.org;
-    page.append(h("div", { class: "org-head" },
-      // The field as wide as its name: a hidden copy of the text beside it sets the width.
-      o ? h("h2", { class: "fits", "data-value": o.name }, h("input", { class: "cell-input org-input", value: o.name, size: 1, spellcheck: "false",
-        "aria-label": `Name of ${o.key}`, oninput: (e) => { e.target.parentNode.dataset.value = e.target.value; },
-        title: "Rename, e.g. “Fabrikamcontoso” → “Fabrikam Contoso”",
-        onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = o.name; e.target.blur(); } },
-        onchange: (e) => e.target.value.trim() ? changeOrgs("/api/organizations", { key: o.key, name: e.target.value })
-          : (e.target.value = o.name) }))
-        : h("h2", {}, group.name || "No organization"),
-      h("span", { class: "meta" }, [group.people.length === 1 ? "1 person" : `${group.people.length} people`,
-        o ? (o.key === "extern" ? "private addresses" : o.key) : null].filter(Boolean).join(" · "))),
-    h("div", { class: "people-grid" }, group.people.map((p) => namedCell(p))));
+    const orgLabel = group.name || "No organization";
+    const orgMatch = q && orgLabel.toLowerCase().includes(q);
+    const cards = group.people.map((p) => {
+      const cell = namedCell(p);
+      if (q && !orgMatch && !p.name.toLowerCase().includes(q)) cell.hidden = true;
+      return cell;
+    });
+    const wrap = h("div", { "data-org-group": "1", "data-org-name": orgLabel, hidden: q && cards.every((c) => c.hidden) },
+      h("div", { class: "org-head" },
+        // The field as wide as its name: a hidden copy of the text beside it sets the width.
+        o ? h("h2", { class: "fits", "data-value": o.name }, h("input", { class: "cell-input org-input", value: o.name, size: 1, spellcheck: "false",
+          "aria-label": `Name of ${o.key}`, oninput: (e) => { e.target.parentNode.dataset.value = e.target.value; },
+          title: "Rename, e.g. “Fabrikamcontoso” → “Fabrikam Contoso”",
+          onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = o.name; e.target.blur(); } },
+          onchange: (e) => e.target.value.trim() ? changeOrgs("/api/organizations", { key: o.key, name: e.target.value })
+            : (e.target.value = o.name) }))
+          : h("h2", {}, orgLabel),
+        h("span", { class: "meta" }, [group.people.length === 1 ? "1 person" : `${group.people.length} people`,
+          o ? (o.key === "extern" ? "private addresses" : o.key) : null].filter(Boolean).join(" · "))),
+      h("div", { class: "people-grid" }, cards));
+    page.append(wrap);
   }
   $("#main").replaceChildren(page);
 }
@@ -3417,7 +3473,10 @@ function personCell(attrs, head, meetings, { talk, label, badge = null, org = nu
       last ? shortDayFmt.format(new Date(last)) : null].filter(Boolean).join(" · "));
   return h("section", { class: "person", ...attrs },
     h("div", { class: "person-head" }, ...head, badge, more),
-    h("div", { class: "person-sub" }, toggle, org), list);
+    h("div", { class: "person-sub" }, toggle,
+      attrs["data-person"] ? h("button", { type: "button", class: "btn btn-quiet small", title: `Ask across meetings with ${attrs["data-person"]}`,
+        onclick: () => { state.ask.person = attrs["data-person"]; openAsk(); } }, "Ask…") : null,
+      org), list);
 }
 
 function namedCell(p) {
@@ -3555,8 +3614,21 @@ async function renamePerson(oldName, name) {
 // --- projects ------------------------------------------------------------------
 
 // Answers the hash shown, for movedOn.
+function setShowList(on) {
+  document.body.classList.toggle("show-list", !!on);
+  const btn = $("#list-toggle");
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(!!on));
+    btn.textContent = on ? "✕ Close" : "☰ List";
+  }
+}
+
+$("#nav-back")?.addEventListener("click", () => window.history.back());
+$("#list-toggle")?.addEventListener("click", () => setShowList(!document.body.classList.contains("show-list")));
+
 function leaveMeeting(view, hash, how) {
   const here = arrive(hash, how);
+  setShowList(false);
   setView(view);
   state.meeting = null;
   state.prepping = null;
@@ -3785,10 +3857,22 @@ function renderProjects() {
         h("option", { value: "" }, "Add to…"), d.projects.map((p) => h("option", { value: p.id }, p.name)))))));
   }
 
-  if (d.projects.length) page.append(h("h2", {}, "Projects"));
+  if (d.projects.length) {
+    page.append(h("h2", {}, "Projects"));
+    if (d.projects.length > 3) {
+      page.append(h("div", { class: "page-filter" }, h("input", { type: "search", class: "search", placeholder: "Filter projects…",
+        "aria-label": "Filter projects",
+        oninput: (e) => {
+          const q = e.target.value.trim().toLowerCase();
+          for (const sec of page.querySelectorAll("section.project")) {
+            sec.hidden = !!q && !(sec.dataset.projectName || "").toLowerCase().includes(q);
+          }
+        } })));
+    }
+  }
   for (const p of d.projects) {
     let more;
-    page.append(h("section", { class: "person project", id: `project-${p.id}` },
+    page.append(h("section", { class: "person project", id: `project-${p.id}`, "data-project-name": `${p.name} ${p.description || ""}` },
       h("div", { class: "person-head" },
         h("input", { class: "name-input", value: p.name, spellcheck: "false", "aria-label": `Rename ${p.name}`,
           size: Math.max(4, p.name.length), oninput: (e) => { e.target.size = Math.max(4, e.target.value.length); },
@@ -4550,31 +4634,70 @@ async function termBack(token, tid) {
 }
 
 // One suggestion: the spellings found, the spelling to use (editable), where it occurs.
+const expandedTerms = new Set();
 function suggestionCard(s, after) {
   // A term the glossary has can be typed or picked: a misheard word then becomes its spelling (#38).
   const term = h("input", { class: "name-input term-input", value: s.term, spellcheck: "false", list: "gloss-terms",
     "aria-label": "The right spelling" });
-  let kept = [...s.variants];
   const variants = s.variants.filter((v) => v !== s.term);
-  // A click takes a spelling out: a known name's for good (Undo), another's from what is added.
+  const batch = s.kind === "variant" && variants.length > 1;
+  let kept = [...(batch ? variants : s.variants)];
+  const acceptBtn = h("button", { class: "btn" }, batch ? `Add all (${kept.length})` : "Add to glossary");
+  const syncAccept = () => {
+    if (!batch) return;
+    acceptBtn.textContent = kept.length === variants.length ? `Add all (${kept.length})` : `Add ${kept.length}`;
+    acceptBtn.disabled = kept.length === 0;
+  };
+  // Single variant or cluster: × drops it. Multi-variant card (#53): checkboxes untick individual spellings.
   const chip = (v) => {
+    if (batch) {
+      const box = h("input", { type: "checkbox", checked: true, onchange: (e) => {
+        if (e.target.checked) { if (!kept.includes(v)) kept.push(v); }
+        else kept = kept.filter((k) => k !== v);
+        syncAccept();
+      } });
+      return h("label", { class: "variant variant-check", title: `Untick if “${v}” is not “${s.term}”` }, box, v);
+    }
     const b = h("button", { type: "button", class: "variant drop", title: `Not a spelling of “${s.term}”`,
       "aria-label": `“${v}” is not “${s.term}”` }, v, h("span", { class: "x", "aria-hidden": "true" }, "×"));
     b.onclick = (e) => {
       if (s.kind === "variant") return dismissVariant(s, v, after, e.currentTarget);
       kept = kept.filter((k) => k !== v);
       b.remove();
+      if (!kept.length && arrowEl) arrowEl.hidden = true;
     };
     return b;
   };
+  const arrowEl = variants.length ? h("span", { class: "arrow" }, "→") : null;
+  acceptBtn.onclick = async (e) => {
+    const chosen = term.value.trim() || s.term;
+    // What was heard, when it isn't the spelling chosen: a term suggested as heard, renamed here (#38).
+    const heard = heardSpellings(s, kept, chosen);
+    const unticked = batch ? variants.filter((v) => !kept.includes(v)) : [];
+    const d = await changeGlossary("/api/glossary/accept", { term: chosen, variants: heard }, `“${chosen}” was not added`,
+      unticked.length ? null : after, { from: e.currentTarget });
+    if (d) {
+      let rejectUndo = null;
+      if (unticked.length) {
+        const keys = unticked.map((v) => `variant:${v.toLowerCase()}:${s.term.toLowerCase()}`);
+        const r = await changeGlossary("/api/glossary/reject", { keys }, `Skipped spellings were not dismissed`, after);
+        rejectUndo = r?.undo || null;
+      }
+      const undoAll = (d.undo || rejectUndo) ? async () => {
+        if (rejectUndo) await api("/api/undo", { token: rejectUndo });
+        if (d.undo) await termBack(d.undo, null);
+        else await after?.();
+      } : null;
+      sayGlossary(heard.length ? `${heard.map((v) => `“${v}”`).join(", ")} → “${chosen}”` : `“${chosen}” added to the glossary`, d, undoAll);
+    }
+  };
   return h("div", { class: "gloss-card" },
-    h("div", { class: "gloss-kind" }, SUGGESTION_KIND[s.kind],
+    h("div", { class: "gloss-kind" }, suggestionHeading(s, SUGGESTION_KIND[s.kind]),
       h("span", { class: "meta" }, `${s.count}× in ${s.meetings.length} ${s.meetings.length === 1 ? "meeting" : "meetings"}`
         + (s.unsure ? " · Palaver wasn't sure it heard this" : ""))),
     h("div", { class: "gloss-line" },
       ...variants.map(chip),
-      variants.length ? h("span", { class: "arrow" }, "→") : null,
-      term),
+      h("span", { class: "gloss-target" }, arrowEl, term)),
     s.examples.slice(0, 2).map((e) => h("button", { class: "example", title: "Open the meeting here",
       onclick: () => openMeeting(e.meeting, e.start) },
       h("span", { class: "example-title" }, e.title || e.meeting),
@@ -4582,17 +4705,7 @@ function suggestionCard(s, after) {
     h("div", { class: "gloss-actions" },
       s.kind === "variant" ? null : h("p", { class: "meta gloss-hint" },
         "Misheard? Type the right spelling, or a term you have: what was heard becomes its spelling."),
-      h("button", { class: "btn", onclick: async (e) => {
-        const chosen = term.value.trim() || s.term;
-        // What was heard, when it isn't the spelling chosen: a term suggested as heard, renamed here (#38).
-        const heard = heardSpellings(s, kept, chosen);
-        const d = await changeGlossary("/api/glossary/accept", { term: chosen, variants: heard }, `“${chosen}” was not added`,
-          after, { from: e.currentTarget });
-        if (d) {
-          sayGlossary(heard.length ? `${heard.map((v) => `“${v}”`).join(", ")} → “${chosen}”` : `“${chosen}” added to the glossary`, d,
-            d.undo ? () => termBack(d.undo, null) : null);
-        }
-      } }, "Add to glossary"),
+      acceptBtn,
       h("button", { type: "button", class: "btn btn-quiet small", onclick: (e) => dismissSuggestion(s, after, e.currentTarget) },
         "Not this")));
 }
@@ -4621,36 +4734,63 @@ function renderGlossary() {
     h("input", { name: "variants", class: "name-input", placeholder: "Heard as… (comma separated)", spellcheck: "false", "aria-label": "Misheard spellings" }),
     h("button", { class: "btn", type: "submit" }, "Add")));
 
-  if (d.suggestions.length) {
+  const grouped = groupSuggestions(d.suggestions);
+  if (grouped.length) {
     page.append(h("datalist", { id: "gloss-terms" }, d.terms.map((t) => h("option", { value: t.term }))),
       h("h2", {}, "Suggestions"),
-      h("div", { class: "gloss-cards" }, d.suggestions.map((s) => suggestionCard(s, glossaryPage))));
+      h("div", { class: "gloss-cards" }, grouped.map((s) => suggestionCard(s, glossaryPage))));
   }
   page.append(h("h2", {}, "Terms"));
+  if (d.terms.length > 5) {
+    page.append(h("div", { class: "page-filter" }, h("input", { type: "search", class: "search", placeholder: "Filter terms…",
+      "aria-label": "Filter glossary terms",
+      oninput: (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        for (const row of page.querySelectorAll(".term-row")) {
+          row.hidden = !!q && !(row.dataset.termSearch || "").includes(q);
+        }
+      } })));
+  }
   if (!d.terms.length) page.append(h("p", { class: "notes-empty" }, "No terms yet. Accept a suggestion, or add one above."));
   else page.append(h("ul", { class: "data-list terms" },
     d.terms.map((t) => {
       let more;
       // Fields read as text until pointed at: the table stays calm, every cell still edits in place.
-      return h("li", { class: "data-row term-row", "data-term": t.id },
+      return h("li", { class: "data-row term-row", "data-term": t.id, "data-term-search": `${t.term} ${(t.variants || []).join(" ")} ${t.note || ""}`.toLowerCase() },
         h("input", { class: "cell-input term-input", value: t.term, spellcheck: "false", "aria-label": `Rename ${t.term}`,
           onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = t.term; e.target.blur(); } },
           onchange: (e) => e.target.value.trim() ? changeTerm(t, { term: e.target.value }, `${t.term} was not renamed`)
             : (e.target.value = t.term) }),
         // Heard as text, the note below it; × and the empty fields show when the row is pointed at.
-        h("div", { class: "term-variants" },
-          t.variants.length ? h("span", { class: "heard-as" }, "heard as") : null,
-          t.variants.map((v) => h("span", { class: "variant" }, v,
-            h("button", { class: "chip-btn", title: `Stop respelling “${v}”`, "aria-label": `Remove ${v}`,
-              onclick: () => changeTerm(t, { remove_variant: v }, `“${v}” was not removed`) }, "×"))),
-          h("input", { class: "cell-input add-variant", placeholder: "+ heard as", spellcheck: "false", "aria-label": `Add a spelling of ${t.term}`,
-            onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
-            onchange: (e) => e.target.value.trim() && changeTerm(t, { add_variants: [e.target.value.trim()] }, `“${e.target.value.trim()}” was not added`) }),
-          h("input", { class: `cell-input note-input${t.note ? " has-note" : ""}`, value: t.note || "", placeholder: "+ note", spellcheck: "true",
-            "aria-label": `Note on ${t.term}`, title: t.note || "A note on what it is",
-            onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = t.note || ""; e.target.blur(); } },
-            onchange: (e) => e.target.value.trim() !== (t.note || "")
-              && changeTerm(t, { note: e.target.value.trim() }, `The note on ${t.term} was not saved`) })),
+        // Long variant lists collapse to "heard as N ways" and expand on click (#53).
+        (() => {
+          const collapsed = t.variants.length > VARIANT_COLLAPSE && !expandedTerms.has(t.id);
+          const toggle = t.variants.length > VARIANT_COLLAPSE
+            ? h("button", { type: "button", class: "btn btn-quiet small variants-toggle",
+              onclick: () => {
+                if (expandedTerms.has(t.id)) expandedTerms.delete(t.id); else expandedTerms.add(t.id);
+                renderGlossary();
+                document.querySelector(`#main .term-row[data-term="${CSS.escape(t.id)}"] .variants-toggle`)?.focus({ preventScroll: true });
+              } },
+            collapsed ? `${t.variants.length} ways ▸` : "Hide")
+            : null;
+          return h("div", { class: "term-variants" },
+            t.variants.length ? h("span", { class: "heard-as" }, "heard as") : null,
+            collapsed ? toggle : [
+              ...t.variants.map((v) => h("span", { class: "variant" }, v,
+                h("button", { class: "chip-btn", title: `Stop respelling “${v}”`, "aria-label": `Remove ${v}`,
+                  onclick: () => changeTerm(t, { remove_variant: v }, `“${v}” was not removed`) }, "×"))),
+              toggle,
+            ],
+            h("input", { class: "cell-input add-variant", placeholder: "+ heard as", spellcheck: "false", "aria-label": `Add a spelling of ${t.term}`,
+              onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
+              onchange: (e) => e.target.value.trim() && changeTerm(t, { add_variants: [e.target.value.trim()] }, `“${e.target.value.trim()}” was not added`) }),
+            h("input", { class: `cell-input note-input${t.note ? " has-note" : ""}`, value: t.note || "", placeholder: "+ note", spellcheck: "true",
+              "aria-label": `Note on ${t.term}`, title: t.note || "A note on what it is",
+              onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = t.note || ""; e.target.blur(); } },
+              onchange: (e) => e.target.value.trim() !== (t.note || "")
+                && changeTerm(t, { note: e.target.value.trim() }, `The note on ${t.term} was not saved`) }));
+        })(),
         more = moreButton(() => termItems(t, more), `Actions for ${t.term}`));
     })));
   $("#main").replaceChildren(page);
@@ -4853,7 +4993,10 @@ function renderAsk() {
     h("p", { class: "ask-model" }),
     h("div", { class: "ask-status" }),
     h("div", { class: "ask-answers" }));
-  for (const s of page.querySelectorAll("select[data-key]")) s.value = state.ask[s.dataset.key];
+  for (const s of page.querySelectorAll("select[data-key]")) {
+    s.value = state.ask[s.dataset.key];
+    state.ask[s.dataset.key] = s.value;  // drop stale renamed person/project if option no longer exists
+  }
   $("#main").replaceChildren(page);
   fillAsk();
 }
@@ -5361,6 +5504,7 @@ async function refreshPicker(id) {
 
 // Put a meeting back in the review, and open it there.
 async function putBackInReview(id) {
+  reviewSkipped.delete(id);
   const queue = await api(`/api/meetings/${encodeURIComponent(id)}/reviewed`, { done: false });
   await openReview(Math.max(0, queue.findIndex((x) => x.id === id)));
 }
@@ -5429,7 +5573,7 @@ async function deleteAudio(m, from) {
     title: "Delete this meeting's audio?",
     body: [h("p", { class: "meta" }, `“${titleOf(m)}” keeps its transcript, notes and speakers. Without the audio it `,
       "can't be played, exported with its audio or transcribed again. This can't be undone.")],
-    buttons: [{ label: "Cancel" }, { label: "Delete Audio", value: "delete" }],
+    buttons: [{ label: "Cancel" }, { label: "Delete Audio", value: "delete", danger: true }],
   }).result;
   if (answer !== "delete") return;
   let updated;
@@ -5466,62 +5610,256 @@ async function markReviewed(id) {
   if (state.view === "review" || state.meeting?.id === id) await openMeeting(id, undefined, { how: "replace" });
 }
 
+const reviewSkipped = new Map();
 function renderReview() {
   const item = state.review[state.reviewAt];
   const m = state.meeting;
   if (!item || !m || m.id !== item.id) return;
   const start = m.start ? new Date(m.start) : null;
   const glossary = (item.open.glossary || []);
-  const after = () => { if (state.view === "review") openReview(state.reviewAt); };
-  const step = (title, done, ...body) => h("section", { class: `review-step${done ? " done" : ""}` },
-    h("h2", {}, h("span", { class: "tick" }, done ? "✓" : "•"), title), ...body);
+  const questions = reviewQuestions(m, glossary);
 
   // The meeting's ⋯ menu, as on its page (#30): rename, change the event, split, join, trash it here.
+  // Top bar stays quiet — the sheet below holds the one primary checkout CTA.
   const more = moreButton(() => itemsFor(m, more), "More actions");
   const page = h("article", { class: "meeting review" },
     h("div", { class: "review-bar" },
       h("span", { class: "meta" }, `Review · ${state.reviewAt + 1} of ${state.review.length}`),
       h("span", { class: "spacer" }),
+      h("button", { type: "button", class: "btn btn-quiet small", onclick: () => openMeeting(m.id) }, "Open meeting"),
       more,
-      h("button", { type: "button", class: "btn btn-quiet", disabled: state.reviewSaving, onclick: () => finishReview(false) }, "Skip"),
-      h("button", { class: "btn primary", disabled: state.reviewSaving, onclick: () => finishReview(true) },
-        state.reviewSaving ? "Saving…" : "Done, next →")),
+      h("button", { type: "button", class: "btn btn-quiet small", disabled: state.reviewSaving, onclick: () => finishReview(false) }, "Skip")),
     renderCutSuggestion(m),
-    renderSilenceSuggestion(m),
-    h("header", { class: "head" }, h("div", { class: "head-text" },
-      renderTitle(m),
-      h("div", { class: "when" },
-        start ? h("span", {}, `${dayFmt.format(start)}, ${timeFmt.format(start)}`) : null,
-        m.duration ? h("span", {}, minutes(m.duration)) : null),
-      renderEventLink(m))));
+    renderSilenceSuggestion(m));
   if (state.error) page.append(h("p", { class: "error" }, state.error));
 
-  const sure = m.projects.length && m.projects.every((p) => p.by === "you");
-  page.append(step("Project", sure,
-    h("p", { class: "lede" }, m.projects.length ? (sure ? "Confirmed." : "Sorted automatically — confirm with ✓ or fix it.")
-      : "In no project yet."), renderMeetingProjects(m)));
+  // Unified All-in-One Meeting Sheet (matching Today's Variante 6 sheet + Glossary rows at the bottom).
+  const title = titleOf(m);
+  const whenParts = [start ? `${dayFmt.format(start)}, ${timeFmt.format(start)}` : null, m.duration ? minutes(m.duration) : null].filter(Boolean);
+  const commits = [];
+  const rows = [];
+  const row = (label, body, end = null) => h("div", { class: "need-row" },
+    h("span", { class: "need-row-label" }, label),
+    h("div", { class: "need-row-body" }, ...body),
+    end ? h("div", { class: "need-row-end" }, end) : null);
 
-  const unnamed = m.speakers.filter((s) => !s.is_user && !s.name && !s.shared && !s.unknown && s.talk_seconds >= 10).length;
-  const guessed = m.speakers.filter((s) => s.named_by === "inferred").length;
-  page.append(step("Speakers", !unnamed && !guessed,
-    h("p", { class: "lede" }, [
-      unnamed ? `${unnamed} without a name. Play a voice with ▶, type a name or pick a suggestion.` : null,
-      guessed ? `${guessed} named by inference — confirm with “Yes” or reject with “No”.` : null,
-    ].filter(Boolean).join(" ") || "Everyone has a name."),
-    renderRibbon(m, colorOf(m))));
+  for (const q of questions) {
+    if (q.kind === "project" || q.kind === "project_suggest") {
+      const p = q.project;
+      let accept = true;
+      const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+        accept = !accept;
+        toggle.className = `need-toggle ${accept ? "on" : "off"}`;
+        toggle.textContent = `${accept ? "✓" : "×"} ${p.name}`;
+      } }, `✓ ${p.name}`);
+      const pickerWrap = h("div", { hidden: true, class: "review-inline-picker" }, renderMeetingProjects(m));
+      commits.push(async () => {
+        const r = await api(`/api/meetings/${encodeURIComponent(m.id)}/projects`,
+          accept ? { project: p.id } : { project: p.id, remove: true });
+        return r?.undo ? () => api("/api/undo", { token: r.undo }) : null;
+      });
+      rows.push(row("Project", [toggle, p.why || p.reason ? h("span", { class: "need-row-why" }, p.why || p.reason) : null, pickerWrap],
+        h("button", { type: "button", class: "btn btn-quiet small", onclick: () => { pickerWrap.hidden = !pickerWrap.hidden; } }, "Change…")));
+    } else if (q.kind === "event") {
+      const cal = q.calendar;
+      let accept = true;
+      const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+        accept = !accept;
+        toggle.className = `need-toggle ${accept ? "on" : "off"}`;
+        toggle.textContent = `${accept ? "✓" : "×"} ${cal.title}`;
+      } }, `✓ ${cal.title}`);
+      commits.push(async () => {
+        const r = await api(`/api/meetings/${encodeURIComponent(m.id)}/event`, accept ? { key: "current" } : { key: null });
+        return r?.undo ? () => api("/api/undo", { token: r.undo }) : null;
+      });
+      rows.push(row("Event", [toggle, cal.link?.reason ? h("span", { class: "need-row-why" }, cal.link.reason) : null],
+        h("button", { type: "button", class: "btn btn-quiet small", onclick: () => openEventPicker(m.id) }, "Change…")));
+    } else if (q.kind === "speaker") {
+      const s = q.speaker;
+      let mode = "accept";
+      let customName = "";
+      const resetAccept = () => {
+        mode = "accept";
+        customName = "";
+        input.value = "";
+        input.hidden = true;
+        toggle.className = "need-toggle on";
+        toggle.textContent = `✓ ${s.name}`;
+      };
+      const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+        if (mode === "accept") {
+          mode = "reject";
+          input.hidden = true;
+          toggle.className = "need-toggle off";
+          toggle.textContent = `× ${s.name}`;
+        } else resetAccept();
+      } }, `✓ ${s.name}`);
+      const input = h("input", { class: "name-input need-name", list: "names", placeholder: "Other name…", spellcheck: "false",
+        hidden: true, "aria-label": `Name for ${s.display}`,
+        oninput: (e) => { customName = e.target.value.trim(); mode = customName ? "custom" : "reject"; },
+        onkeydown: (e) => { if (e.key === "Escape") resetAccept(); } });
+      const editBtn = h("button", { type: "button", class: "btn btn-quiet small", onclick: () => {
+        if (!input.hidden) {
+          if (!customName) resetAccept();
+          else input.hidden = true;
+          return;
+        }
+        input.hidden = false;
+        mode = customName ? "custom" : "reject";
+        toggle.className = "need-toggle off";
+        toggle.textContent = `× ${s.name}`;
+        input.focus();
+      } }, "Edit…");
+      commits.push(async () => {
+        const chosen = mode === "accept" ? s.name : (mode === "custom" ? customName : "");
+        const r = await api(`/api/meetings/${encodeURIComponent(m.id)}/speakers`, { label: s.label, name: chosen });
+        return r?.undo ? () => api("/api/undo", { token: r.undo }) : null;
+      });
+      const play = s.clips?.length ? playVoiceButton(`Play voice of ${s.display}`, () => playVoice(s), speakerKey(m.id, s), { text: "Play" }) : null;
+      rows.push(row(s.display, [play, toggle, input,
+        s.inferred?.why ? h("span", { class: "need-row-why" }, `${inferredText(s.inferred)} · ${s.inferred.why}`) : null], editBtn));
+    } else if (q.kind === "unnamed") {
+      const s = q.speaker;
+      const guesses = [
+        ...(s.maybe || []).map((g) => g.name),
+        ...(s.guesses || []).map((g) => g.name),
+        ...(m.calendar?.invited || []),
+        ...(m.call_window?.participants || []),
+      ].filter((v, i, a) => v && a.indexOf(v) === i && !(s.rejected || []).includes(v)).slice(0, 3);
+      let chosen = "";
+      let unknown = false;
+      const chipEls = [];
+      const syncChips = () => {
+        for (const { name, el } of chipEls) {
+          const on = !unknown && chosen === name;
+          el.className = `need-toggle ${on ? "on" : ""}`;
+          el.textContent = `${on ? "✓ " : ""}${name}`;
+        }
+        dkBtn.className = `need-toggle ${unknown ? "on" : ""}`;
+        dkBtn.textContent = unknown ? "✓ Don't know" : "Don't know";
+      };
+      for (const name of guesses) {
+        const el = h("button", { type: "button", class: "need-toggle", onclick: () => {
+          unknown = false;
+          chosen = chosen === name ? "" : name;
+          input.value = "";
+          syncChips();
+        } }, name);
+        chipEls.push({ name, el });
+      }
+      const input = h("input", { class: "name-input need-name", list: "names", placeholder: "Other…", spellcheck: "false",
+        "aria-label": `Name for ${s.display}`,
+        oninput: (e) => { unknown = false; chosen = e.target.value.trim(); syncChips(); } });
+      const dkBtn = h("button", { type: "button", class: "need-toggle", onclick: () => {
+        unknown = !unknown;
+        if (unknown) { chosen = ""; input.value = ""; }
+        syncChips();
+      } }, "Don't know");
+      commits.push(async () => {
+        if (unknown) {
+          const r = await api(`/api/meetings/${encodeURIComponent(m.id)}/unknown`, { label: s.label, on: true });
+          return r?.undo ? () => api("/api/undo", { token: r.undo }) : null;
+        }
+        if (chosen) {
+          const r = await api(`/api/meetings/${encodeURIComponent(m.id)}/speakers`, { label: s.label, name: chosen });
+          return r?.undo ? () => api("/api/undo", { token: r.undo }) : null;
+        }
+        return null;
+      });
+      const play = s.clips?.length ? playVoiceButton(`Play voice of ${s.display}`, () => playVoice(s), speakerKey(m.id, s), { text: "Play" }) : null;
+      rows.push(row(s.display, [play, ...chipEls.map((c) => c.el), input, dkBtn,
+        s.talk_seconds ? h("span", { class: "need-row-why" }, minutes(s.talk_seconds)) : null]));
+    } else if (q.kind === "glossary") {
+      const s = q.suggestion;
+      const variants = (s.variants || []).filter((v) => v !== s.term);
+      const selected = new Set(variants);
+      let includeTerm = true;
+      const chips = variants.map((v) => {
+        const el = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+          if (selected.has(v)) selected.delete(v); else selected.add(v);
+          const on = selected.has(v);
+          el.className = `need-toggle ${on ? "on" : "off"}`;
+          el.textContent = `${on ? "✓" : "×"} ${v}`;
+        } }, `✓ ${v}`);
+        return el;
+      });
+      const termToggle = !variants.length ? h("button", { type: "button", class: "need-toggle on", onclick: () => {
+        includeTerm = !includeTerm;
+        termToggle.className = `need-toggle ${includeTerm ? "on" : "off"}`;
+        termToggle.textContent = `${includeTerm ? "✓" : "×"} ${s.term}`;
+      } }, `✓ ${s.term}`) : null;
+      commits.push(async () => {
+        const kept = [...selected];
+        const unticked = variants.filter((v) => !selected.has(v));
+        const undos = [];
+        if (kept.length || (!variants.length && includeTerm)) {
+          const r = await api("/api/glossary/accept", { term: s.term, variants: kept });
+          if (r?.undo) undos.push(() => api("/api/undo", { token: r.undo }));
+        }
+        if (unticked.length) {
+          const keys = unticked.map((v) => `variant:${v.toLowerCase()}:${s.term.toLowerCase()}`);
+          const r = await api("/api/glossary/reject", { keys });
+          if (r?.undo) undos.push(() => api("/api/undo", { token: r.undo }));
+        } else if (!variants.length && !includeTerm) {
+          const r = await api("/api/glossary/reject", { keys: [s.key] });
+          if (r?.undo) undos.push(() => api("/api/undo", { token: r.undo }));
+        }
+        return undos.length ? async () => { for (const u of undos.reverse()) await u(); } : null;
+      });
+      rows.push(row("Glossary", [
+        ...chips,
+        variants.length ? h("span", { class: "need-row-why" }, `→ ${s.term}`) : termToggle,
+      ]));
+    }
+  }
 
-  page.append(step("Glossary", !glossary.length,
-    glossary.length ? h("div", { class: "gloss-cards" }, glossary.map((s) => suggestionCard(s, after)))
-      : h("p", { class: "lede" }, "Nothing new to spell here.")));
+  const commitReviewSheet = async (btn) => {
+    if (state.reviewSaving) return;
+    state.reviewSaving = true;
+    const undos = [];
+    try {
+      await working(btn, (async () => {
+        for (const c of commits) {
+          const u = await c();
+          if (u) undos.push(u);
+        }
+        state.review = await api(`/api/meetings/${encodeURIComponent(m.id)}/reviewed`, { done: true });
+      })());
+      const id = m.id;
+      remember(`“${title}” reviewed`, async () => {
+        await putBackInReview(id);
+        for (const u of undos.reverse()) await u();
+        await loadList();
+      });
+    } catch (err) {
+      for (const u of undos.reverse()) await u().catch(() => {});
+      errorToast(`Not saved: ${err.message}`);
+      state.reviewSaving = false;
+      renderReview();
+      return;
+    } finally {
+      state.reviewSaving = false;
+    }
+    await Promise.all([loadList(), loadNames()]);
+    await openReview(state.reviewAt);
+  };
 
-  page.append(h("section", { class: "review-step" }, h("h2", {}, "Transcript"),
-    h("p", { class: "lede" }, "Something in here that doesn’t belong? Split here, in a line’s toolbar, cuts the meeting there."),
-    h("div", { class: "review-transcript" }, renderTranscript(m, colorOf(m)))));
-
-  page.append(step("Notes", m.notes && !m.notes_stale,
-    m.notes ? h("p", { class: "summary" }, m.notes.summary) : h("p", { class: "lede" }, "No notes yet."),
-    !m.notes || m.notes_stale ? h("button", { class: "btn", disabled: state.writing.has(m.id), onclick: () => writeNotes(m.id) },
-      writingText(m.id) ? "Writing notes…" : m.notes ? "Rewrite notes" : "Write notes") : null));
+  const hasMore = state.review.length > 1;
+  page.append(h("section", { class: "need-card review-sheet" },
+    h("div", { class: "need-head" },
+      h("div", { class: "need-head-top" },
+        h("button", { type: "button", class: "link need-meeting", onclick: () => openMeeting(m.id) }, title),
+        whenParts.length ? h("span", { class: "need-when" }, whenParts.join(" · ")) : null),
+      m.notes?.summary ? h("p", { class: "need-summary" }, m.notes.summary) : null),
+    rows.length ? h("div", { class: "need-rows" }, ...rows)
+      : h("div", { class: "need-rows" }, h("div", { class: "need-row" },
+        h("span", { class: "need-row-why" }, "Nothing open — ready to mark reviewed."))),
+    h("div", { class: "need-foot" },
+      h("button", { type: "button", class: "btn btn-quiet small", disabled: state.reviewSaving,
+        onclick: () => finishReview(false) }, hasMore ? "Skip meeting" : "Open meeting"),
+      h("button", { type: "button", class: "btn confirm", disabled: state.reviewSaving,
+        onclick: (e) => commitReviewSheet(e.currentTarget) },
+      state.reviewSaving ? "Saving…" : hasMore ? "Looks good, next →" : "Looks good ✓"))));
   $("#main").replaceChildren(page);
   updatePlayhead();
 }
@@ -5638,24 +5976,48 @@ function updatePlayhead() {
 audio.addEventListener("timeupdate", updatePlayhead);
 audio.addEventListener("play", updatePlayhead);
 audio.addEventListener("pause", updatePlayhead);
+const SPEEDS = [1, 1.25, 1.5, 2];
+let speedIdx = 0;
+function skipAudio(delta) {
+  if (!audio.src) return;
+  const max = audio.duration || state.meeting?.duration || 0;
+  audio.currentTime = Math.max(0, Math.min(max || Infinity, (audio.currentTime || 0) + delta));
+  updatePlayhead();
+}
 $("#play").addEventListener("click", () => playPause());
+$("#skip-back")?.addEventListener("click", () => skipAudio(-15));
+$("#skip-fwd")?.addEventListener("click", () => skipAudio(15));
+$("#speed")?.addEventListener("click", (e) => {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  audio.playbackRate = SPEEDS[speedIdx];
+  e.currentTarget.textContent = `${SPEEDS[speedIdx]}×`;
+});
 $("#scrub").addEventListener("input", (e) => { audio.currentTime = Number(e.target.value); });
 
-// ⌘Z undoes the last change (or the typing, in a text field).
+// ⌘Z undoes the last change (or the typing, in a text field); ⇧⌘Z redoes.
 commands.bindKeys();
 
 document.addEventListener("keydown", (e) => {
   // Space belongs to a field, or presses the focused button or menu item.
   const focus = document.activeElement;
   const typing = isEditable(focus) || !!focus?.closest?.("input, button, [role=menuitem]");
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    redo();
+    return;
+  }
   if (e.key === " " && !typing && audio.src) {
     e.preventDefault();
     playPause();
   }
-  if ((e.metaKey || e.ctrlKey) && e.key === "f") {
+  // ⇧⌘F or `/` (outside fields) jumps to meeting list search; plain ⌘F stays native browser Find.
+  if (((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") || (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
     e.preventDefault();
-    // The search is in the meeting list, which is beside the Meetings pages only.
-    if (document.body.dataset.page !== "meetings" && lastMeeting()) openMeeting(lastMeeting());
+    if (document.body.dataset.page !== "meetings") {
+      if (lastMeeting()) openMeeting(lastMeeting());
+      else openMeetingsList();
+    }
+    if (window.matchMedia("(max-width: 760px)").matches) setShowList(true);
     $("#search").focus();
   }
 });
@@ -6133,7 +6495,7 @@ function openUninstall() {
             "and Palaver's data: voices, glossary, people, projects, settings and logs. Other files in the recordings folder stay."))),
       h("p", { class: "meta" }, "Models from Hugging Face (the notes model) stay in ~/.cache/huggingface."),
     ],
-    buttons: [{ label: "Cancel" }, { label: "Uninstall", value: "done", run: () => api("/api/uninstall",
+    buttons: [{ label: "Cancel" }, { label: "Uninstall", value: "done", danger: true, run: () => api("/api/uninstall",
       { confirm: true, models: models.checked, recordings: recordings.checked }) }],
   });
 }
@@ -6248,7 +6610,7 @@ function renderStorageSection() {
   const s = state.storage;
   const section = h("section", { id: "storage-section" }, h("h2", {}, "Storage"));
   if (!s) return section;
-  const select = h("select", { "aria-label": "Delete the audio of transcribed meetings" },
+  const select = h("select", { class: "filter inline", "aria-label": "Delete the audio of transcribed meetings" },
     s.days.map((d) => h("option", { value: String(d), selected: d === s.audio_days }, audioDaysLabel(d))));
   select.addEventListener("change", () => changeAudioDays(Number(select.value), select));
   section.append(h("div", { class: "gloss-card settings-card" },
@@ -6268,7 +6630,7 @@ function renderStorageSection() {
 
 // #17: every meeting as a Markdown file in a folder (an Obsidian vault, say), kept up to date.
 function renderMarkdownFolder() {
-  const input = h("input", { type: "text", value: state.markdownFolder ?? "", placeholder: "~/Documents/Meetings",
+  const input = h("input", { type: "text", class: "lm-input", value: state.markdownFolder ?? "", placeholder: "~/Documents/Meetings",
     "aria-label": "Markdown folder", spellcheck: false });
   const save = async (button) => {
     try {
@@ -6291,7 +6653,7 @@ async function changeAudioDays(days, select) {
   const ask = audioDaysConfirm(state.storage, days);
   if (ask) {
     const answer = await dialog({ title: "Delete old audio now?", body: [h("p", { class: "meta" }, ask)],
-      buttons: [{ label: "Cancel" }, { label: "Delete Audio", value: "delete" }] }).result;
+      buttons: [{ label: "Cancel" }, { label: "Delete Audio", value: "delete", danger: true }] }).result;
     if (answer !== "delete") {
       select.value = String(state.storage.audio_days);
       return;
@@ -6314,7 +6676,7 @@ async function deleteModel(mod, button) {
   const answer = await dialog({ title: `Delete ${mod.label}?`,
     body: [h("p", { class: "meta" }, `Palaver doesn't use it now. It frees ${sizeText(mod.bytes)}; choosing it again in `,
       "Language model downloads it again.")],
-    buttons: [{ label: "Cancel" }, { label: "Delete", value: "delete" }] }).result;
+    buttons: [{ label: "Cancel" }, { label: "Delete", value: "delete", danger: true }] }).result;
   if (answer !== "delete") return;
   try {
     state.storage = await busy(button, api("/api/storage", { delete_model: mod.id }));
@@ -6893,7 +7255,7 @@ async function refreshMcp() {
   }
   showMcpIndicator();
   const open = state.view === "meetings" && state.meeting;
-  if (open) {
+  if (open && Array.isArray(state.mcp?.log)) {
     const newest = state.mcp.log.find((e) => (e.meetings || []).includes(open.id));
     if (newest && newest.time !== state.mcpReads.get(open.id)?.[0]?.time) loadMcpReads(open.id);
   }
@@ -7238,7 +7600,7 @@ function recCard(r) {
       h("strong", {}, r.label)),
     h("p", { class: "setup-why" }, r.reason),
     r.matches || r.id === "disk" ? null : h("p", { class: "meta" }, `Now: ${currentLabel(r)}`),
-    r.needs_setup ? h("p", {}, h("button", { type: "button", class: "btn small", onclick: () => openSettings() },
+    r.needs_setup ? h("p", {}, h("button", { type: "button", class: "btn small", onclick: () => openSettings("push", "language-model") },
       "Set up a cloud model in Settings")) : null,
     r.options?.length ? h("button", { type: "button", class: "btn btn-quiet small setup-customize",
       "aria-expanded": String(open), onclick: () => {
@@ -7305,7 +7667,7 @@ function recommendedStep(p, next) {
   const { primary, secondary } = stepButtons(recs, setup.picks);
   const autostart = h("input", { type: "checkbox", role: "switch", class: "switch-input", "data-key": "autostart",
     onchange: (e) => { setup.autostart = e.target.checked; } });
-  autostart.checked = setup.autostart ?? true;
+  autostart.checked = setup.autostart ?? p.storage.autostart ?? true;
   const share = h("input", { type: "checkbox", role: "switch", class: "switch-input", "data-key": "share_usage",
     onchange: (e) => { setup.shareUsage = e.target.checked; } });
   share.checked = setup.shareUsage ?? !!p.usage?.share_usage;
@@ -7354,7 +7716,7 @@ function recommendedStep(p, next) {
 // The package's one click: the settings, login start, then the downloads they
 // need. Stays on the step when the models can't download yet (disk).
 async function applyRecommended(changes, button, next) {
-  const want = setup.autostart ?? true;
+  const want = setup.autostart ?? setup.page.storage.autostart ?? true;
   try {
     await working(button, (async () => {
       if (Object.keys(changes).length) await api("/api/setup/apply", { changes });
@@ -7413,18 +7775,34 @@ function youStep(p, next) {
       h("p", { class: "meta" }, "Palaver reads each meeting's title and invitees from the macOS calendar, on this Mac, to name meetings and the people in them. It never changes anything in your calendar."),
       h("h2", {}, "Names to spell right"),
       p.glossary.length
-        ? h("fieldset", { class: "setup-seed" },
-          h("legend", { class: "meta" }, "From your calendar. Tick the ones to add to the glossary, so transcripts spell them right from the first meeting."),
-          p.glossary.map((g) => {
-            const box = h("input", { type: "checkbox", value: g.term, onchange: (e) => {
-              if (e.target.checked) setup.seed.add(g.term); else setup.seed.delete(g.term);
-              showCount();
-            } });
-            box.checked = setup.seed.has(g.term);
-            return h("label", { class: "setup-seed-term" }, box, h("span", {}, g.term),
-              h("span", { class: "meta" }, { person: "person", organization: "organization", title: "in titles" }[g.kind]));
-          }),
-          h("div", { class: "setup-seed-actions" }, (showCount(), add)))
+        ? (() => {
+          const boxes = [];
+          const hasPeople = p.glossary.some((g) => g.kind === "person");
+          const hasOrgs = p.glossary.some((g) => g.kind === "organization");
+          const bulk = (label, mode) => h("button", { type: "button", class: "btn btn-quiet small", onclick: () => {
+            setup.seed = seedSelect(p.glossary, setup.seed, mode);
+            for (const b of boxes) b.checked = setup.seed.has(b.value);
+            showCount();
+          } }, label);
+          return h("fieldset", { class: "setup-seed" },
+            h("legend", { class: "meta" }, "From your calendar. Tick the ones to add to the glossary, so transcripts spell them right from the first meeting."),
+            h("div", { class: "setup-seed-bulk" },
+              bulk("Select all", "all"),
+              hasPeople ? bulk("All people", "person") : null,
+              hasOrgs ? bulk("All organizations", "organization") : null,
+              bulk("Clear", "none")),
+            p.glossary.map((g) => {
+              const box = h("input", { type: "checkbox", value: g.term, onchange: (e) => {
+                if (e.target.checked) setup.seed.add(g.term); else setup.seed.delete(g.term);
+                showCount();
+              } });
+              box.checked = setup.seed.has(g.term);
+              boxes.push(box);
+              return h("label", { class: "setup-seed-term" }, box, h("span", {}, g.term),
+                h("span", { class: "meta" }, { person: "person", organization: "organization", title: "in titles" }[g.kind]));
+            }),
+            h("div", { class: "setup-seed-actions" }, (showCount(), add)));
+        })()
         : h("p", { class: "meta" }, cal?.state === "granted" ? "Your calendar has no names to add right now."
           : "Once the calendar is connected, names from it can be added to the glossary here."),
     ],
@@ -7434,7 +7812,15 @@ function youStep(p, next) {
 
 async function saveProfile(name, org, button, next) {
   try {
-    await working(button, api("/api/setup/profile", { name, organization: org }));
+    await working(button, (async () => {
+      await api("/api/setup/profile", { name, organization: org });
+      if (setup.seed?.size) {
+        const terms = [...setup.seed];
+        await api("/api/setup/glossary", { terms });
+        setup.page.glossary = setup.page.glossary.filter((g) => !setup.seed.has(g.term));
+        setup.seed.clear();
+      }
+    })());
   } catch (err) {
     setup.error = `Not saved: ${err.message}`;
     rerenderSetup();
@@ -7449,6 +7835,8 @@ async function saveProfile(name, org, button, next) {
 async function addSeedTerms(button) {
   const terms = [...setup.seed];
   if (!terms.length) return;
+  const typedName = $("#setup-name")?.value;
+  const typedOrg = $("#setup-org")?.value;
   let out;
   try {
     out = await working(button, api("/api/setup/glossary", { terms }));
@@ -7456,12 +7844,18 @@ async function addSeedTerms(button) {
     errorToast(`Not added: ${err.message}`, { action: { label: "Try again", run: () => addSeedTerms(button) } });
     return;
   }
+  if (typedName != null) setup.page.profile.name = typedName;
+  if (typedOrg != null) setup.page.profile.organization = typedOrg;
   setup.page.glossary = setup.page.glossary.filter((g) => !setup.seed.has(g.term));
   setup.seed.clear();
   rerenderSetup();
   const label = `${out.added} ${out.added === 1 ? "term" : "terms"} added to the glossary`;
-  if (out.added && out.undo) remember(label, async () => { await api("/api/undo", { token: out.undo }); });
-  else toast(label, { short: true });
+  if (out.added && out.undo) {
+    remember(label, async () => {
+      await api("/api/undo", { token: out.undo });
+      if (state.view === "setup") { await loadSetup(); rerenderSetup(); }
+    });
+  } else toast(label, { short: true });
 }
 
 async function setAutostart(on, input) {
@@ -7650,12 +8044,11 @@ async function checkSetupOffer() {
 
 // --- Today, the start page (UI spec, phase 2) -----------------------------------------
 
-const TODAY_CARDS = 8;  // "Needs you" shows this many; "Review all in order" goes through all of them
-
 // The list without a meeting chosen (no recordings yet, or the Meetings tab before any was opened).
 async function openMeetingsList(how = "push") {
   const here = leaveMeeting("meetings", "#/meetings", how);
   if (movedOn(here)) return;
+  if (window.matchMedia("(max-width: 760px)").matches && state.meetings.length) setShowList(true);
   $("#main").replaceChildren(h("div", { class: "empty" },
     state.meetings.length ? "Pick a meeting on the left." : "No recordings yet. Meetings appear here when a call ends."));
 }
@@ -7792,83 +8185,260 @@ function recentSection() {
       ? h("button", { type: "button", class: "link small", onclick: () => goTo("meetings") }, "All meetings →") : null);
 }
 
-// "Needs you": a card per open question, answered in place; a meeting with
-// none asks once whether it came out right. "Review all in order" goes through them.
+// "Needs you": one calm, focused meeting card at a time — click through a meeting's
+// open questions in place without facing a wall of cards.
+let todayDeckOffset = 0;
 function needsSection(first = false) {
   if (!state.needs) {
     return h("section", { class: "needs", "aria-label": "Needs you" }, h("h2", { class: "today-h" }, "Needs you"),
       h("p", { class: "lede" }, "Looking for what needs you…"));
   }
-  const n = state.needs.count;
-  const { cards, more } = needCards(state.needs, TODAY_CARDS);
+  const { cards } = needCards(state.needs, Infinity);
+  const total = cards.length;
+  const idx = total ? ((todayDeckOffset % total) + total) % total : 0;
+  const active = cards[idx] || null;
+  const next = total > 1 ? cards[(idx + 1) % total] : null;
+  const rest = Math.max(0, total - 1);
   return h("section", { class: "needs", "aria-label": "Needs you" },
     h("div", { class: "today-row" },
-      h("h2", { class: "today-h" }, n ? `Needs you · ${n}` : "Needs you"),
-      n ? h("button", { type: "button", class: "btn primary small", onclick: () => openReview() }, "Review all in order") : null),
-    cards.length ? h("div", { class: "need-cards" }, cards.map((c) => needCard(c, first)))
+      h("h2", { class: "today-h" }, "Needs you"),
+      total ? h("button", { type: "button", class: "btn btn-quiet small", onclick: () => openReview() },
+        total === 1 ? "Open review" : `Review all (${total})`) : null),
+    active ? h("div", { class: "need-cards" }, needCard(active, first, rest > 0))
       : h("p", { class: "lede" }, "Nothing waits on you. Finished meetings show up here for a quick check."),
-    more ? h("p", { class: "meta" }, `${more} more in the review`) : null);
+    rest > 0 ? h("div", { class: "need-deck-foot" },
+      h("span", { class: "need-deck-next" },
+        rest === 1 ? `Up next: ${next.meeting.title || fallbackTitle(next.meeting)}`
+          : `Up next: ${next.meeting.title || fallbackTitle(next.meeting)} · +${rest - 1} more`)) : null);
 }
 
-const NEED_MARK = { unnamed: "?", speaker: "?", project: "#", which_event: "◷", event: "◷", no_event: "◷", cut: "✂",
-  review: "✓" };
-
-function needCard({ key, meeting, item }, fresh = true) {
-  const q = needQuestion(item);
+function needCard({ meeting, items = [] }, fresh = true, stacked = false) {
+  const title = meeting.title || fallbackTitle(meeting);
   const start = meeting.start ? new Date(meeting.start) : null;
-  const card = h("div", { class: `need-card need-${item.kind}${fresh ? " new" : ""}`, "data-meeting": meeting.id, "data-key": key });
+  const listed = state.meetings.find((x) => x.id === meeting.id);
+  const duration = meeting.duration ?? listed?.duration;
+  const summary = meeting.summary || listed?.summary || listed?.notes?.summary || "";
+  const whenParts = [start ? `${dayLabel(start)}, ${timeFmt.format(start)}` : null, duration ? minutes(duration) : null].filter(Boolean);
+  const sheetKey = `${meeting.id}|${items.map((i) => i.id || i.kind).join(",")}|${stacked ? 1 : 0}`;
+  const card = h("div", { class: `need-card${stacked ? " stacked" : ""}${fresh ? " new" : ""}`,
+    "data-meeting": meeting.id, "data-key": sheetKey });
+
+  // Draft decisions for every open item of this meeting: pre-filled with Palaver's best guesses,
+  // tweakable inline in 1 click, committed together on "Looks good, next →".
+  const commits = [];
+  const rows = items.map((item) => needSheetRow(meeting, item, commits));
+
+  const confirmAll = async () => {
+    const undos = [];
+    try {
+      for (const commit of commits) {
+        const done = await commit();
+        if (done?.undo) undos.push(done.undo);
+      }
+      await api(`/api/meetings/${encodeURIComponent(meeting.id)}/reviewed`, { done: true });
+    } catch (err) {
+      for (const u of undos.reverse()) await u().catch(() => {});
+      throw err;
+    }
+    return {
+      text: `“${title}” reviewed`,
+      undo: async () => {
+        await api(`/api/meetings/${encodeURIComponent(meeting.id)}/reviewed`, { done: false });
+        for (const u of undos.reverse()) await u();
+      },
+    };
+  };
+
   card.append(
-    h("span", { class: "need-mark", "aria-hidden": "true" }, NEED_MARK[item.kind]),
-    h("div", { class: "need-body" },
-      h("button", { type: "button", class: "link need-meeting", onclick: () => openMeeting(meeting.id) },
-        meeting.title || fallbackTitle(meeting)),
-      start ? h("span", { class: "need-when" }, ` · ${dayLabel(start)}, ${timeFmt.format(start)}`) : null,
-      h("p", { class: "need-q" }, needText(q.text, item)),
-      q.detail ? h("p", { class: "need-detail" }, q.detail) : null),
-    h("div", { class: "need-answers" }, needAnswers(card, meeting, item)));
+    h("div", { class: "need-head" },
+      h("div", { class: "need-head-top" },
+        h("button", { type: "button", class: "link need-meeting", onclick: () => openMeeting(meeting.id) }, title),
+        whenParts.length ? h("span", { class: "need-when" }, whenParts.join(" · ")) : null),
+      summary ? h("p", { class: "need-summary" }, summary) : null),
+    h("div", { class: "need-rows" }, ...rows),
+    h("div", { class: "need-foot" },
+      h("button", { type: "button", class: "btn btn-quiet small",
+        onclick: () => { if (stacked) { todayDeckOffset += 1; patchNeeds(); } else openMeeting(meeting.id); } },
+      stacked ? "Skip meeting" : "Open meeting"),
+      h("button", { type: "button", class: "btn confirm",
+        onclick: (e) => answerNeed(card, e.currentTarget, confirmAll) },
+      stacked ? "Looks good, next →" : "Looks good ✓")));
   return card;
 }
 
-// "Is Speaker 3 Carla?": the name it asks about as the person looks everywhere.
-function needText(text, item) {
-  if (item.kind !== "speaker" || !item.name) return text;
-  const at = text.lastIndexOf(item.name);
-  if (at < 0) return text;
-  return [text.slice(0, at), personToken(item.name, personColor(item.name), { small: true }), text.slice(at + item.name.length)];
-}
-
-function needAnswers(card, meeting, item) {
+function needSheetRow(meeting, item, commits) {
   const title = meeting.title || fallbackTitle(meeting);
-  const answer = (label, run, cls = "btn small") => h("button", { type: "button", class: cls,
-    onclick: (e) => answerNeed(card, e.currentTarget, run) }, label);
-  const person = (name) => personToken(name, personColor(name), { small: true });
-  const go = (label, run) => h("button", { type: "button", class: "btn btn-quiet small", onclick: run }, label);
-  switch (item.kind) {
-    case "unnamed": return [
-      item.clip ? playVoiceButton(`Play voice of ${item.display}`, () => playClip(meeting.id, item.clip),
-        clipKey(meeting.id, item.clip)) : null,
-      ...(item.guesses || []).map((name) => answer(person(name), () => nameNeed(meeting, item, name), "chip need-chip person-chip")),
-      h("input", { class: "name-input need-name", list: "names", placeholder: "Name", spellcheck: "false",
-        "aria-label": `Name for ${item.display}`,
-        onkeydown: (e) => {
-          const name = e.target.value.trim();
-          if (e.key === "Enter" && name) answerNeed(card, e.target, () => nameNeed(meeting, item, name));
-          if (e.key === "Escape") { e.target.value = ""; e.target.blur(); }
-        } }),
-      answer("Don't Know", () => unknownNeed(meeting, item), "btn btn-quiet small")];
-    case "speaker": return [answer("Yes", () => nameNeed(meeting, item, item.name)),
-      answer("No", () => nameNeed(meeting, item, ""), "btn btn-quiet small")];
-    case "project": return [answer("Yes", () => projectNeed(meeting, item, false)),
-      answer("No", () => projectNeed(meeting, item, true), "btn btn-quiet small")];
-    case "which_event": return [...item.choices.map((c) => answer(c.title, () => eventNeed(meeting, c.key, c.title), "chip need-chip")),
-      answer("None of these", () => eventNeed(meeting, null, null, `“${title}” was an ad-hoc call`), "btn btn-quiet small")];
-    case "event": return [answer("Yes", () => eventNeed(meeting, "current", item.title)), go("Change…", () => pickEvent(meeting.id))];
-    case "no_event": return [go("Pick event…", () => pickEvent(meeting.id)),
-      answer("Ad-hoc call", () => eventNeed(meeting, null, null, `“${title}” was an ad-hoc call`), "btn btn-quiet small")];
-    case "cut": return [go(`Cut at ${clock(item.at)}…`, () => cutFromToday(meeting.id, item.at)),
-      answer("Not this", () => cutNeed(meeting, title), "btn btn-quiet small")];
-    default: return [answer("Mark reviewed", () => reviewNeed(meeting, title))];
+  const row = (label, body, end = null) => h("div", { class: "need-row" },
+    h("span", { class: "need-row-label" }, label),
+    h("div", { class: "need-row-body" }, ...body),
+    end ? h("div", { class: "need-row-end" }, end) : null);
+
+  if (item.kind === "project") {
+    let accept = true;
+    const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+      accept = !accept;
+      toggle.className = `need-toggle ${accept ? "on" : "off"}`;
+      toggle.textContent = `${accept ? "✓" : "×"} ${item.name}`;
+    } }, `✓ ${item.name}`);
+    commits.push(() => projectNeed(meeting, item, !accept));
+    return row("Project", [toggle, item.why ? h("span", { class: "need-row-why" }, item.why) : null],
+      h("button", { type: "button", class: "btn btn-quiet small", onclick: () => openMeeting(meeting.id) }, "Change…"));
   }
+
+  if (item.kind === "event") {
+    let accept = true;
+    const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+      accept = !accept;
+      toggle.className = `need-toggle ${accept ? "on" : "off"}`;
+      toggle.textContent = `${accept ? "✓" : "×"} ${item.title}`;
+    } }, `✓ ${item.title}`);
+    commits.push(() => (accept ? eventNeed(meeting, "current", item.title)
+      : eventNeed(meeting, null, null, `“${title}” unlinked from “${item.title}”`)));
+    return row("Event", [toggle, item.why ? h("span", { class: "need-row-why" }, item.why) : null],
+      h("button", { type: "button", class: "btn btn-quiet small", onclick: () => pickEvent(meeting.id) }, "Change…"));
+  }
+
+  if (item.kind === "which_event") {
+    let picked = item.choices[0] || null;
+    const buttons = [];
+    const sync = () => buttons.forEach(({ c, el }) => {
+      const on = picked?.key === c.key;
+      el.className = `need-toggle ${on ? "on" : ""}`;
+      el.textContent = `${on ? "✓ " : ""}${c.title}`;
+    });
+    for (const c of item.choices) {
+      const el = h("button", { type: "button", class: "need-toggle", onclick: () => {
+        picked = picked?.key === c.key ? null : c;
+        sync();
+      } }, c.title);
+      buttons.push({ c, el });
+    }
+    sync();
+    commits.push(() => (picked ? eventNeed(meeting, picked.key, picked.title)
+      : eventNeed(meeting, null, null, `“${title}” was an ad-hoc call`)));
+    return row("Event", buttons.map((b) => b.el));
+  }
+
+  if (item.kind === "no_event") {
+    let adhoc = false;
+    const toggle = h("button", { type: "button", class: "need-toggle", onclick: () => {
+      adhoc = !adhoc;
+      toggle.className = `need-toggle ${adhoc ? "on" : ""}`;
+      toggle.textContent = adhoc ? "✓ Ad-hoc call" : "Ad-hoc call";
+    } }, "Ad-hoc call");
+    commits.push(() => (adhoc ? eventNeed(meeting, null, null, `“${title}” was an ad-hoc call`) : null));
+    return row("Event", [toggle],
+      h("button", { type: "button", class: "btn btn-quiet small", onclick: () => pickEvent(meeting.id) }, "Pick event…"));
+  }
+
+  if (item.kind === "cut") {
+    let keep = true;
+    const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+      keep = !keep;
+      toggle.className = `need-toggle ${keep ? "on" : ""}`;
+      toggle.textContent = keep ? "✓ Keep together" : "Decide later";
+    } }, "✓ Keep together");
+    commits.push(() => (keep ? cutNeed(meeting, title) : null));
+    return row("Split", [toggle, item.why ? h("span", { class: "need-row-why" }, item.why) : null],
+      h("button", { type: "button", class: "btn btn-quiet small", onclick: () => cutFromToday(meeting.id, item.at) },
+        `Cut at ${clock(item.at)}…`));
+  }
+
+  if (item.kind === "speaker") {
+    let mode = "accept";  // "accept" | "reject" | "custom"
+    let customName = "";
+    const resetAccept = () => {
+      mode = "accept";
+      customName = "";
+      input.value = "";
+      input.hidden = true;
+      toggle.className = "need-toggle on";
+      toggle.textContent = `✓ ${item.name}`;
+    };
+    const toggle = h("button", { type: "button", class: "need-toggle on", onclick: () => {
+      if (mode === "accept") {
+        mode = "reject";
+        input.hidden = true;
+        toggle.className = "need-toggle off";
+        toggle.textContent = `× ${item.name}`;
+      } else {
+        resetAccept();
+      }
+    } }, `✓ ${item.name}`);
+    const input = h("input", { class: "name-input need-name", list: "names", placeholder: "Other name…", spellcheck: "false",
+      hidden: true, "aria-label": `Name for ${item.display}`,
+      oninput: (e) => {
+        customName = e.target.value.trim();
+        mode = customName ? "custom" : "reject";
+      },
+      onkeydown: (e) => { if (e.key === "Escape") resetAccept(); } });
+    const editBtn = h("button", { type: "button", class: "btn btn-quiet small", onclick: () => {
+      if (!input.hidden) {
+        if (!customName) resetAccept();
+        else input.hidden = true;
+        return;
+      }
+      input.hidden = false;
+      mode = customName ? "custom" : "reject";
+      toggle.className = "need-toggle off";
+      toggle.textContent = `× ${item.name}`;
+      input.focus();
+    } }, "Edit…");
+    commits.push(() => {
+      if (mode === "accept") return nameNeed(meeting, item, item.name);
+      if (mode === "custom" && customName) return nameNeed(meeting, item, customName);
+      return nameNeed(meeting, item, "");
+    });
+    const play = item.clip ? playVoiceButton(`Play voice of ${item.display}`, () => playClip(meeting.id, item.clip),
+      clipKey(meeting.id, item.clip), { text: "Play" }) : null;
+    return row(item.display, [play, toggle, input, item.why ? h("span", { class: "need-row-why" }, item.why) : null], editBtn);
+  }
+
+  // unnamed speaker: optional quick chips + inline input + Don't know
+  const guesses = item.guesses || [];
+  let chosen = "";
+  let unknown = false;
+  const chipEls = [];
+  const syncChips = () => {
+    for (const { name, el } of chipEls) {
+      const on = !unknown && chosen === name;
+      el.className = `need-toggle ${on ? "on" : ""}`;
+      el.textContent = `${on ? "✓ " : ""}${name}`;
+    }
+    dkBtn.className = `need-toggle ${unknown ? "on" : ""}`;
+    dkBtn.textContent = unknown ? "✓ Don't know" : "Don't know";
+  };
+  for (const name of guesses.slice(0, 3)) {
+    const el = h("button", { type: "button", class: "need-toggle", onclick: () => {
+      unknown = false;
+      chosen = chosen === name ? "" : name;
+      input.value = "";
+      syncChips();
+    } }, name);
+    chipEls.push({ name, el });
+  }
+  const input = h("input", { class: "name-input need-name", list: "names", placeholder: "Other…", spellcheck: "false",
+    "aria-label": `Name for ${item.display}`,
+    oninput: (e) => {
+      unknown = false;
+      chosen = e.target.value.trim();
+      syncChips();
+    } });
+  const dkBtn = h("button", { type: "button", class: "need-toggle", onclick: () => {
+    unknown = !unknown;
+    if (unknown) { chosen = ""; input.value = ""; }
+    syncChips();
+  } }, "Don't know");
+  commits.push(() => {
+    if (unknown) return unknownNeed(meeting, item);
+    if (chosen) return nameNeed(meeting, item, chosen);
+    return null;
+  });
+  const talkLabel = item.talk_seconds ? (item.talk_seconds < 60 ? `${Math.round(item.talk_seconds)} s` : `${Math.round(item.talk_seconds / 60)} min`) : "";
+  const play = item.clip ? playVoiceButton(`Play voice of ${item.display}`, () => playClip(meeting.id, item.clip),
+    clipKey(meeting.id, item.clip), { text: "Play" }) : null;
+  return row(item.display, [play, ...chipEls.map((c) => c.el), input, dkBtn,
+    talkLabel ? h("span", { class: "need-row-why" }, talkLabel) : null]);
 }
 
 // An answer: the card leaves, the toast says what changed and can undo it; the card comes back with the undo.
@@ -7928,13 +8498,13 @@ function patchNeeds() {
     if (node !== at) list.insertBefore(node, at);
     prev = node;
   }
-  // The heading row and the "more" line: replaced only when they say something else.
+  // The heading row and deck footer: replaced only when they say something else.
   const row = old.querySelector(".today-row");
   const freshRow = fresh.querySelector(".today-row");
   if (row && freshRow && row.textContent !== freshRow.textContent) row.replaceWith(freshRow);
-  old.querySelector(":scope > .meta")?.remove();
-  const more = fresh.querySelector(":scope > .meta");
-  if (more) old.append(more);
+  old.querySelector(":scope > .need-deck-foot")?.remove();
+  const foot = fresh.querySelector(":scope > .need-deck-foot");
+  if (foot) old.append(foot);
   if (typed && typed.el.isConnected && document.activeElement !== typed.el) {
     typed.el.focus({ preventScroll: true });
     typed.el.setSelectionRange(typed.start, typed.end);
@@ -8045,11 +8615,13 @@ async function showNeed(m, target) {
 
 // New needs from the server: the counter, and the strip or Today's cards where they show.
 function showNeeds(before, relist = false) {
+  const openCount = state.needs?.meetings ? needCards(state.needs, Infinity).cards.length : (state.needs?.count || 0);
   const count = navCount(state.needs);
   const badge = $('.views [data-view="today"] .nav-count');
   badge.hidden = !count;
   badge.textContent = count || "";
-  badge.title = count ? `${state.needs.count} ${state.needs.count === 1 ? "meeting needs" : "meetings need"} you` : "";
+  badge.title = count ? `${openCount} ${openCount === 1 ? "meeting needs" : "meetings need"} you` : "";
+  badge.setAttribute("aria-label", badge.title);
   if (JSON.stringify(before) === JSON.stringify(state.needs)) return;
   if (relist) renderList();  // the dots
   if (state.view === "today") {
@@ -8164,13 +8736,14 @@ commands.register("reportProblem", { enabled: () => true, run: APP_ACTIONS.repor
 // --- the ⌘K palette ---------------------------------------------------------------------
 
 const PAGES = [["today", "Today"], ["meetings", "Meetings"], ["ask", "Ask your meetings"], ["people", "People"], ["projects", "Projects"],
-  ["series", "Series"], ["glossary", "Glossary"], ["settings", "Settings"]];
+  ["series", "Series"], ["coach", "How you talk (Coach)"], ["glossary", "Glossary"], ["settings", "Settings"]];
 
 function goTo(view) {
   if (view === "today") openToday();
   else if (view === "people") openPeople();
   else if (view === "projects") openProjects();
   else if (view === "series") openSeries();
+  else if (view === "coach") openCoach();
   else if (view === "glossary") openGlossary();
   else if (view === "ask") openAsk();
   else if (view === "settings") openSettings();
@@ -8217,8 +8790,10 @@ function paletteGroups(query) {
       { title: "Go to", entries: pages }, { title: "Help", entries: HELP_COMMANDS }];
   }
   const people = state.names.map((n) => ({ kind: "person", id: n, label: n, detail: "Person" }));
-  const projects = [...new Map(state.meetings.flatMap((x) => x.projects).map((p) => [p.id, p])).values()]
-    .map((p) => ({ kind: "project", id: p.id, label: p.name, detail: "Project" }));
+  const projects = [...new Map([
+    ...state.meetings.flatMap((x) => x.projects).map((p) => [p.id, p]),
+    ...(state.projects?.projects || []).map((p) => [p.id, p]),
+  ]).values()].map((p) => ({ kind: "project", id: p.id, label: p.name, detail: "Project" }));
   return [{ title: null, entries: paletteMatch(query,
     [...cmds, ...pages, ...settingsEntries(), ...HELP_COMMANDS, ...meetings, ...people, ...projects,
       ...seriesEntries(state.meetings)]) },

@@ -78,8 +78,8 @@ test("trash is the dangerous one, on ⌘⌫", () => {
 test("review again only for a reviewed meeting; notes are rewritten once there are some", () => {
   assert.equal(meetingCommands(ready()).reviewAgain.enabled, false);
   assert.equal(meetingCommands(ready({ reviewed: "2026-10-28T12:00:00+01:00" })).reviewAgain.enabled, true);
-  assert.equal(meetingCommands(ready()).writeNotes.label, "Write notes");
-  assert.equal(meetingCommands(ready({ notes: { title: "x" } })).writeNotes.label, "Rewrite notes");
+  assert.equal(meetingCommands(ready()).writeNotes.label, "Write summary");
+  assert.equal(meetingCommands(ready({ notes: { title: "x" } })).writeNotes.label, "Rewrite summary");
 });
 
 test("a meeting still being transcribed can't be trashed, reviewed again, cut or given notes", () => {

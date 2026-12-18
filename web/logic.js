@@ -2,7 +2,7 @@
 
 // A meeting's tabs, in order. The keys go into history entries and links: "notes" stays the generated
 // notes (shown as Summary), so older entries still open them; "mine" is the user's own notes (#44).
-export const TAB_LABELS = { notes: "Summary", mine: "Notes", transcript: "Transcript", coach: "Coach", ask: "Ask" };
+export const TAB_LABELS = { notes: "Summary", mine: "My notes", transcript: "Transcript", coach: "Coach", ask: "Ask" };
 // The coach once there is a transcript, and while it records (from what is transcribed so far). ``ask``: while it
 // records in a narrow window, the live assistant has a tab of its own (a wide one has it beside the meeting).
 export const meetingTabs = (m, { ask = false } = {}) =>
@@ -36,7 +36,7 @@ export function meetingCommands(m) {
     rename: { label: "Rename…", paletteLabel: "Rename Meeting", enabled: true },
     // Not transcribed: `palaver process` failed on it, or it waits for its models.
     transcribe: { label: "Transcribe Again", enabled: untranscribed, hidden: !untranscribed },
-    writeNotes: { label: m.notes ? "Rewrite notes" : "Write notes", shortcut: "⌘⇧N", enabled: ready },
+    writeNotes: { label: m.notes ? "Rewrite summary" : "Write summary", shortcut: "⌘⇧N", enabled: ready },
     changeEvent: { label: "Change Event…", enabled: ready },
     // #39: a meeting series of the user's: any meeting, also one being recorded; one series at most.
     addToSeries: { label: m.series ? "Move to Series…" : "Add to Series…",
@@ -1657,6 +1657,19 @@ export function seedChecked(terms) {
   return new Set();
 }
 
+// Bulk selection for calendar seed terms (#44): "all", "none", or a kind
+// ("person", "organization") toggled as a group.
+export function seedSelect(terms, current, mode) {
+  const next = new Set(current || []);
+  if (mode === "none") { next.clear(); return next; }
+  if (mode === "all") { for (const g of terms || []) next.add(g.term); return next; }
+  const group = (terms || []).filter((g) => g.kind === mode);
+  if (!group.length) return next;
+  const allOn = group.every((g) => next.has(g.term));
+  for (const g of group) { if (allOn) next.delete(g.term); else next.add(g.term); }
+  return next;
+}
+
 export function optionLabel(r, o) {
   const marks = [same(o.value, r.value) ? "recommended" : null, same(o.value, r.current) ? "now" : null].filter(Boolean);
   return marks.length ? `${o.label} · ${marks.join(", ")}` : o.label;
@@ -1691,16 +1704,29 @@ export function needsSummary(items) {
 }
 
 const itemId = (item) => item.label ?? item.project ?? item.at ?? "";
+const NEED_ORDER = { project: 0, which_event: 1, event: 2, no_event: 3, cut: 4, speaker: 5, unnamed: 6, review: 7 };
+const isSpeakerNeed = (item) => item.kind === "speaker" || item.kind === "unnamed";
 
-// The cards Today shows (at most ``cap``): every question, newest meeting
-// first; a meeting with none asks once whether it came out right. ``more``:
-// the cards left out.
+// The cards Today shows (#47): one card per meeting (newest first) that actually has
+// an open question (project -> calendar event -> cut -> speakers). Meetings with nothing
+// open are skipped instead of showing a useless "Did it come out right?" card.
+// ``speakerCount`` lets the card offer optional speaker review; ``more`` counts meetings past ``cap``.
 export function needCards(needs, cap = 8) {
   const all = [];
   for (const meeting of needs?.meetings || []) {
     const open = meeting.items.filter(isQuestion);
-    const items = open.length ? open : meeting.items.filter((i) => i.kind === "review");
-    for (const item of items) all.push({ key: `${meeting.id}|${item.kind}|${itemId(item)}`, meeting, item });
+    if (!open.length) continue;
+    const sorted = [...open].sort((a, b) => (NEED_ORDER[a.kind] ?? 99) - (NEED_ORDER[b.kind] ?? 99));
+    const item = sorted[0];
+    const speakerCount = open.filter(isSpeakerNeed).length;
+    all.push({
+      key: `${meeting.id}|${item.kind}|${itemId(item)}`,
+      meeting,
+      item,
+      items: sorted,
+      speakerCount,
+      remaining: Math.max(0, open.length - 1),
+    });
   }
   return { cards: all.slice(0, cap), more: Math.max(0, all.length - cap) };
 }
@@ -1714,7 +1740,7 @@ export function needQuestion(item) {
   switch (item.kind) {
     case "unnamed": return { text: `Who is ${item.display}?`, detail: talkText(item.talk_seconds || 0) };
     case "speaker": return { text: `Is ${item.display} ${item.name}?`, detail: item.why || "" };
-    case "project": return { text: `Part of ${item.name}?`, detail: item.why || "" };
+    case "project": return { text: `Add to project ${item.name}?`, detail: item.why || "" };
     case "which_event": return { text: "Which calendar event was it?", detail: item.reason || "" };
     case "event": return { text: `Was it “${item.title}”?`, detail: item.why || "" };
     case "no_event": return { text: "Which calendar event was it?", detail: "None is linked yet" };
@@ -1736,7 +1762,7 @@ export function startsInText(start, end, now = new Date()) {
 
 // The counter on Today in the top bar: the meetings waiting for the user.
 export function navCount(needs) {
-  const n = needs?.count || 0;
+  const n = needs?.meetings ? needCards(needs, Infinity).cards.length : (needs?.count || 0);
   if (!n) return null;
   return n > 99 ? "99+" : String(n);
 }
@@ -1893,6 +1919,84 @@ export function exportRequest(ticked, confirmLocal = false) {
 export function heardSpellings(s, kept, chosen) {
   const heard = [...kept, ...(s.kind === "variant" ? [] : [s.term])];
   return [...new Set(heard)].filter((v) => v !== chosen);
+}
+
+// Collapse long variant lists in the Terms table (#53).
+export const VARIANT_COLLAPSE = 5;
+
+// Merge multiple `variant` suggestions for the same known term into one card (#53).
+export function groupSuggestions(suggestions) {
+  const out = [];
+  const byTerm = new Map();
+  for (const s of suggestions || []) {
+    if (s.kind !== "variant") { out.push(s); continue; }
+    const key = (s.term || "").toLowerCase();
+    const existing = byTerm.get(key);
+    if (!existing) {
+      const copy = { ...s, variants: [...(s.variants || [])], meetings: [...(s.meetings || [])],
+        examples: [...(s.examples || [])] };
+      byTerm.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    for (const v of s.variants || []) {
+      if (!existing.variants.some((x) => x.toLowerCase() === v.toLowerCase())) existing.variants.push(v);
+    }
+    for (const m of s.meetings || []) {
+      if (!existing.meetings.includes(m)) existing.meetings.push(m);
+    }
+    for (const ex of s.examples || []) {
+      if (existing.examples.length < 4) existing.examples.push(ex);
+    }
+    existing.count = (existing.count || 0) + (s.count || 0);
+    existing.unsure = existing.unsure || s.unsure;
+  }
+  return out;
+}
+
+export function suggestionHeading(s, fallback) {
+  const variants = (s.variants || []).filter((v) => v !== s.term);
+  if (s.kind === "variant" && variants.length > 1) return `${variants.length} new spellings of ${s.term}`;
+  return fallback;
+}
+
+// Ordered yes/no questions for the interactive Review flow (#48):
+// project -> calendar event -> unsure/unnamed speakers -> glossary (last, skippable).
+export function reviewQuestions(m, glossary = [], skipped = new Set()) {
+  if (!m) return [];
+  const qs = [];
+  for (const p of m.projects || []) {
+    if (p.by !== "you") {
+      const key = `project:${p.id}`;
+      if (!skipped.has(key)) qs.push({ key, kind: "project", project: p });
+    }
+  }
+  if (!(m.projects || []).length && (m.project_suggestions || []).length) {
+    const s = m.project_suggestions[0];
+    const key = `project_suggest:${s.id}`;
+    if (!skipped.has(key)) qs.push({ key, kind: "project_suggest", project: s });
+  }
+  if (m.calendar?.link?.unsure) {
+    const key = `event:${m.calendar.title || ""}`;
+    if (!skipped.has(key)) qs.push({ key, kind: "event", calendar: m.calendar });
+  }
+  for (const s of m.speakers || []) {
+    if (s.named_by === "inferred") {
+      const key = `speaker:${s.label}`;
+      if (!skipped.has(key)) qs.push({ key, kind: "speaker", speaker: s });
+    }
+  }
+  for (const s of m.speakers || []) {
+    if (!s.is_user && !s.name && !s.shared && !s.unknown && (s.talk_seconds || 0) >= 10) {
+      const key = `unnamed:${s.label}`;
+      if (!skipped.has(key)) qs.push({ key, kind: "unnamed", speaker: s });
+    }
+  }
+  for (const g of groupSuggestions(glossary)) {
+    const key = `glossary:${g.key}`;
+    if (!skipped.has(key)) qs.push({ key, kind: "glossary", suggestion: g });
+  }
+  return qs;
 }
 
 export function exportedText(answer) {

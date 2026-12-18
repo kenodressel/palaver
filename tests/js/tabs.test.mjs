@@ -12,7 +12,7 @@ test("the tabs, in order; Coach once it records or is ready, Ask while it record
   assert.deepEqual(meetingTabs(ready), ["notes", "mine", "transcript", "coach"]);
   assert.deepEqual(meetingTabs(live), ["notes", "mine", "transcript", "coach"]);  // the coach from what is transcribed so far
   assert.deepEqual(meetingTabs(live, { ask: true }), ["notes", "mine", "transcript", "coach", "ask"]);  // a narrow window
-  assert.deepEqual(meetingTabs(ready).map((t) => TAB_LABELS[t]), ["Summary", "Notes", "Transcript", "Coach"]);
+  assert.deepEqual(meetingTabs(ready).map((t) => TAB_LABELS[t]), ["Summary", "My notes", "Transcript", "Coach"]);
 });
 
 test("a live meeting opens on its transcript", () => {

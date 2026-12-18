@@ -48,6 +48,17 @@ public enum ReviewAPI {
 
     /// `_lane_links`: how each speaker got its name, from the stored files alone (no transcript): what the questions
     /// need of the lanes.
+    /// Longest turn for `label`, capped to `CLIP_SECONDS`, so Today's speaker cards can play the voice.
+    static func longestClip(_ turns: [SpeakerTurn], label: String) -> JSONValue {
+        var longest: SpeakerTurn?
+        for t in turns where Py.same(t.speaker, label) {
+            if longest == nil || t.end - t.start > longest!.end - longest!.start { longest = t }
+        }
+        return longest.map {
+            .object([("start", .double($0.start)), ("end", .double(min($0.end, $0.start + MeetingsAPI.CLIP_SECONDS)))])
+        } ?? .null
+    }
+
     static func laneLinks(_ paths: RecordingPaths) throws -> [JSONValue] {
         let manual = try Speakers.loadSpeakerNames(paths), recognized = try Speakers.loadRecognizedNames(paths)
         let rejected = Speakers.loadRejectedNames(paths)
@@ -59,6 +70,7 @@ public enum ReviewAPI {
         let skip = Set(Speakers.loadMerges(paths).keys.map(ScalarKey.init)).union(Speakers.loadIgnored(paths).map(ScalarKey.init))
             .union(SharedMic.sharedLabels(paths))
         let labels = SearchAPI.unique(manual.keys + recognized.keys + inferred.keys)
+        var turns: [SpeakerTurn]?
         var out: [JSONValue] = []
         for label in Py.stableSorted(labels, by: Py.less) where !skip.contains(ScalarKey(label)) {
             let auto = recognized[label]
@@ -67,7 +79,14 @@ public enum ReviewAPI {
             let namedBy = typed ? "you" : auto != nil && manual[label] == nil ? "voice" : guess != nil ? "inferred" : nil
             let name = namedBy == "you" ? manual[label] : namedBy == "voice" ? auto?.0 : guess?["name"]?.stringValue
             let link = try MeetingsAPI.speakerLink(name, namedBy, auto, guess)
-            if link.truthy { out.append(.object([("label", .string(label)), ("link", link)])) }
+            if link.truthy {
+                var fields: [(String, JSONValue)] = [("label", .string(label)), ("link", link)]
+                if link["source"]?.stringValue == "inferred" || (link["unsure"]?.truthy ?? false) {
+                    if turns == nil { turns = try MeetingsAPI.turns(paths) }
+                    fields.append(("clip", longestClip(turns!, label: label)))
+                }
+                out.append(.object(fields))
+            }
         }
         return out
     }
@@ -120,13 +139,7 @@ public enum ReviewAPI {
         let guesses = asked.isEmpty ? [] : Notes.backedNameGuesses(asked, try Speakers.withoutIgnored(paths, try MeetingsAPI.utterances(paths)),
                                                                    glossary: Glossary.current(stores: app.stores))
         return lanes.map { label in
-            var longest: SpeakerTurn?
-            for t in turns where Py.same(t.speaker, label) {
-                if longest == nil || t.end - t.start > longest!.end - longest!.start { longest = t }
-            }
-            let clip: JSONValue = longest.map {
-                .object([("start", .double($0.start)), ("end", .double(min($0.end, $0.start + MeetingsAPI.CLIP_SECONDS)))])
-            } ?? .null
+            let clip = longestClip(turns, label: label)
             let said = guesses.filter { $0["label"]?.stringValue.map { Py.same($0, label) } ?? false }.compactMap { $0["name"]?.stringValue }
             return .object([("label", .string(label)), ("display", .string(MeetingsAPI.labelDisplay(label))),
                             ("talk_seconds", .double(Py.round(talk[label]!, 1))), ("clip", clip),
@@ -172,7 +185,8 @@ public enum ReviewAPI {
             if link["source"]?.stringValue == "inferred" || (link["unsure"]?.truthy ?? false) {
                 items.append(PyDict([("kind", .string("speaker")), ("label", .string(label)),
                                      ("display", .string(MeetingsAPI.labelDisplay(label))), ("name", link["target"] ?? .null),
-                                     ("why", orEmpty(link["reason"])), ("confidence", link["confidence"] ?? .null)]))
+                                     ("why", orEmpty(link["reason"])), ("confidence", link["confidence"] ?? .null),
+                                     ("clip", lane["clip"] ?? .null)]))
             }
         }
         if calendarOn && !(made["has_event"]?.truthy ?? false) && !(made["event_question"]?.truthy ?? false)
@@ -230,6 +244,7 @@ public enum ReviewAPI {
             }
             if !items.isEmpty {
                 out.append(.object([("id", m["id"] ?? .null), ("title", m["title"] ?? .null), ("start", m["start"] ?? .null),
+                                    ("duration", m["duration"] ?? .null), ("summary", m["summary"] ?? .null),
                                     ("items", .array(items))]))
             }
         }

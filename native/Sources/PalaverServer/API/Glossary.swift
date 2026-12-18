@@ -321,6 +321,7 @@ extension Router {
         }
 
         r.get("/api/glossary") { _, _ in .json(try GlossaryAPI.page(app, userName: app.userName)) }
+        r.get("/api/glossary/export") { _, _ in .json(Glossary(path: app.stores.glossary).exportJSON()) }
         // From a meeting: no glossary page needed.
         r.post("/api/glossary/respell") { req, _ in
             .json(try GlossaryAPI.respell(app, heard: Py.str(try PyBody.required(req.json, "heard")),

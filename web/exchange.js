@@ -34,8 +34,10 @@ export function dialog({ title, body = [], buttons, label = title }) {
     done(value);
   };
   const error = h("p", { class: "dialog-error error", role: "alert", hidden: true });
+  const hasDanger = buttons.some((b) => b.danger);
   const row = h("div", { class: "dialog-buttons" }, buttons.map((b, i) => {
-    const el = h("button", { type: "button", class: i === buttons.length - 1 ? "btn primary" : "btn",
+    const cls = b.danger ? "btn danger-primary" : i === buttons.length - 1 ? "btn primary" : "btn";
+    const el = h("button", { type: "button", class: cls,
       onclick: async () => {
         if (running) return undefined;
         if (!b.run) return close(b.value);
@@ -75,7 +77,7 @@ export function dialog({ title, body = [], buttons, label = title }) {
   }
   document.addEventListener("keydown", onKey, true);
   document.body.append(backdrop);
-  row.lastChild.focus();
+  (hasDanger ? row.firstChild : row.lastChild).focus();
   return { result, close, el: box };
 }
 

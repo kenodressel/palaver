@@ -54,6 +54,39 @@ public final class Glossary: @unchecked Sendable {
         invalidate()
     }
 
+    public static let exportVersion = 1
+    /// Path of the read-only export written alongside `glossary.json` for external apps (#52).
+    public var exportPath: URL { path.deletingLastPathComponent().appendingPathComponent("glossary-export.json") }
+
+    /// Stable, versioned read-only export of terms and misheard variants (no internal ids, suggestions, or rejected).
+    public func exportJSON(updatedAt: Date = Date(), timeZone: TimeZone = .current) -> JSONValue {
+        let rows: [(term: String, variants: [String], note: String)] = terms.values.compactMap { entry in
+            let t = Py.strip(termText(entry))
+            guard !t.isEmpty else { return nil }
+            let vs = Py.stableSorted(variants(entry).map(Py.strip).filter { !$0.isEmpty }) { a, b in
+                let ca = Py.casefold(a), cb = Py.casefold(b)
+                return Py.same(ca, cb) ? Py.less(a, b) : Py.less(ca, cb)
+            }
+            let note = Py.strip(entry["note"]?.stringValue ?? "")
+            return (term: t, variants: vs, note: note)
+        }
+        let sorted = Py.stableSorted(rows) { a, b in
+            let ca = Py.casefold(a.term), cb = Py.casefold(b.term)
+            return Py.same(ca, cb) ? Py.less(a.term, b.term) : Py.less(ca, cb)
+        }
+        let entries: [JSONValue] = sorted.map { row in
+            var fields: [(String, JSONValue)] = [("term", .string(row.term)), ("variants", .strings(row.variants))]
+            if !row.note.isEmpty { fields.append(("note", .string(row.note))) }
+            return .object(fields)
+        }
+        return .object([
+            ("version", .int(Self.exportVersion)),
+            ("source", .string("palaver")),
+            ("updated_at", .string(WallTime.iso(updatedAt, timeZone, seconds: true))),
+            ("entries", .array(entries)),
+        ])
+    }
+
     public func save() throws {
         try StoreLock.with(path) {
             try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -61,6 +94,7 @@ public final class Glossary: @unchecked Sendable {
             out["terms"] = terms.json
             out["rejected"] = .strings(rejectedKeys)
             try PythonJSON.write(out.json, to: path, indent: 2, ensureAscii: false, via: Self.tmpName(path))
+            try PythonJSON.write(exportJSON(), to: exportPath, indent: 2, ensureAscii: false, via: Self.tmpName(exportPath))
             Self.clearCurrent(path)
         }
     }
