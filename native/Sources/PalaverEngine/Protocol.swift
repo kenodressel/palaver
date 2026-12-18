@@ -1,6 +1,6 @@
 import Foundation
 
-public let fluidAudioVersion = "0.18.2"
+public let fluidAudioVersion = "0.18.7"
 
 /// One request line: `{"id": 1, "cmd": "hello", ...}`. Requests are parsed by
 /// hand (the extra fields differ per command), so `args` holds the whole

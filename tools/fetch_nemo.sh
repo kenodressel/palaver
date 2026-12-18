@@ -3,8 +3,8 @@
 # Usage: tools/fetch_nemo.sh DEST   (DEST is the folder that will hold NemoTextProcessing.xcframework)
 set -eu
 DEST="${1:?usage: fetch_nemo.sh DEST}"
-URL="https://github.com/FluidInference/text-processing-rs/releases/download/v0.3.1/NemoTextProcessing.xcframework.zip"
-SHA256="5fa8c10d4ec26c1bb2413125f351a7222a4c68a23b74476680fbada7e26fc6aa"
+URL="https://github.com/FluidInference/text-processing-rs/releases/download/v0.3.4/NemoTextProcessing.xcframework.zip"
+SHA256="fdfebc5ce0938624435aa217d5425394f0b946cc0dd47bd01b66917e671be851"
 
 [ -d "$DEST/NemoTextProcessing.xcframework" ] && exit 0
 mkdir -p "$DEST"

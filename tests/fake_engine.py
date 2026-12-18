@@ -86,4 +86,4 @@ for line in sys.stdin:
         send({"id": rid, "ok": True, "words": [{"text": "cloud", "start": 0.0, "end": 0.1, "confidence": 0.9}],
               "samples": n})
     else:
-        send({"id": rid, "ok": True, "fluidaudio": "0.18.2", "pid": os.getpid(), "cmd": req.get("cmd"), "args": sys.argv[1:]})
+        send({"id": rid, "ok": True, "fluidaudio": "0.18.7", "pid": os.getpid(), "cmd": req.get("cmd"), "args": sys.argv[1:]})

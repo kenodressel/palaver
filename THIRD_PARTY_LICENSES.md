@@ -16,7 +16,7 @@ echo-cancellation code comes from is told in
 
 `palaver-engine`, the Swift helper in Palaver.app that transcribes and finds
 speakers, is built with [FluidAudio](https://github.com/FluidInference/FluidAudio)
-0.18.2 (Fluid Inference), licensed under the Apache License 2.0 (its text is
+0.18.7 (Fluid Inference), licensed under the Apache License 2.0 (its text is
 under [Apache License 2.0](#apache-license-20) below).
 Its own third-party components keep their licenses
 (NemoTextProcessing, fastcluster and VBx among them: see its

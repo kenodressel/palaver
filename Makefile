@@ -8,7 +8,7 @@ VERSION = $(shell cat VERSION)
 # The Swift engine (FluidAudio, CoreML). SwiftPM hangs fetching FluidAudio's
 # NemoTextProcessing binary here, so it is fetched by tools/fetch_nemo.sh and
 # FluidAudio is cloned locally with its two manifests pointed at that copy.
-FLUIDAUDIO_TAG = v0.18.2
+FLUIDAUDIO_TAG = v0.18.7
 ENGINE_DIR = native
 VENDOR = $(ENGINE_DIR)/vendor
 ENGINE_BIN = $(ENGINE_DIR)/.build/release/palaver-engine
@@ -24,8 +24,12 @@ TESTING_FLAGS = $(if $(and $(filter /Library/Developer/CommandLineTools,$(SELECT
 # Each piece is its own target, keyed on its directory, so a deleted or
 # half-cleaned vendor/ is fetched again. The stamp is touched last, after the
 # manifests are patched, and removed first: a failure never leaves it behind.
-$(VENDOR)/NemoTextProcessing.xcframework:
+# Its version follows FluidAudio's manifest (tools/fetch_nemo.sh), so a new FluidAudio checkout fetches it again;
+# touched after the fetch, as the unzipped folder keeps the archive's older time.
+$(VENDOR)/NemoTextProcessing.xcframework: $(VENDOR)/FluidAudio-$(FLUIDAUDIO_TAG).stamp
+	rm -rf $@
 	sh tools/fetch_nemo.sh $(VENDOR)
+	@touch $@
 
 # Tied to its tag: the stamp's name holds the tag, so bumping FLUIDAUDIO_TAG clones again
 # (the old checkout and patch stamp go first); the clone is atomic via .partial.

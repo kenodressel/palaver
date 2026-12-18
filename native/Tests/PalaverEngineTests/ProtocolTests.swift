@@ -21,7 +21,7 @@ private func run(_ lines: [String]) async throws -> [[String: Any]] {
     #expect(r.count == 1)
     #expect(r[0]["id"] as? Int == 1)
     #expect(r[0]["ok"] as? Bool == true)
-    #expect(r[0]["fluidaudio"] as? String == "0.18.2")
+    #expect(r[0]["fluidaudio"] as? String == "0.18.7")
     #expect(r[0]["engine"] as? String == "9.9.9")
     let models = r[0]["models"] as? [String: Bool]
     #expect(models?.keys.sorted() == ["asr", "diarizer"])
