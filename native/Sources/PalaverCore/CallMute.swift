@@ -30,6 +30,8 @@ public final class MuteTimeline: @unchecked Sendable {
     private let lock = NSLock()
     private var changes: [(at: Int64, muted: Bool)] = []
     private var closed = false
+    /// The user chose to keep the mic though muted (`keep`): what the call says after no longer counts.
+    private var kept = false
 
     public init(app: CallApp, delay: Double, host: @escaping @Sendable () -> Int64 = hostNanos,
                 wall: @escaping @Sendable () -> Date = Date.init, timeZone: TimeZone = .current,
@@ -63,7 +65,7 @@ public final class MuteTimeline: @unchecked Sendable {
     public func set(_ muted: Bool, at: Int64) {
         var ended: (Int64, Int64)?
         lock.withLock {
-            guard !closed else { return }
+            guard !closed, !kept else { return }
             let i = changes.firstIndex { $0.at > at } ?? changes.count
             let before = i > 0 ? changes[i - 1].muted : false
             guard before != muted else { return }
@@ -77,6 +79,26 @@ public final class MuteTimeline: @unchecked Sendable {
         }
         if let (from, to) = ended { log("muted in \(appName) \(clockTime(from))–\(clockTime(to)): microphone not kept") }
     }
+
+    /// The user chose to keep the mic (people talking in the room while muted in the call): not muted from
+    /// `at` on, whatever the call says after. False when nothing was muted at `at`, or it was kept already.
+    @discardableResult
+    public func keep(at: Int64) -> Bool {
+        let from: Int64? = lock.withLock {
+            guard !closed, !kept, changes.last(where: { $0.at <= at })?.muted == true else { return nil }
+            kept = true
+            changes.removeAll { $0.at > at }
+            changes.append((at, false))
+            return changes.dropLast().last?.at
+        }
+        guard let from else { return false }
+        log("muted in \(appName) \(clockTime(from))–\(clockTime(at)): microphone not kept; "
+            + "kept from \(clockTime(at)) on, as you chose, though muted in \(appName)")
+        return true
+    }
+
+    /// Kept by the user's choice (`keep`).
+    public var keptByUser: Bool { lock.withLock { kept } }
 
     /// Muted at host time `t`.
     public func muted(at t: Int64) -> Bool {

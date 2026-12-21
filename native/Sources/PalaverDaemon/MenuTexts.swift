@@ -16,6 +16,8 @@ public enum MenuText {
     public static let startTitle = "Start recording now"
     public static let stopTitle = "Stop recording"
     public static let keepTitle = "Keep recording"
+    /// While muted in the call: keep the microphone anyway (people in the room).
+    public static let keepMicTitle = "Keep microphone"
     public static let openTitle = "Open Meetings"
     public static let updateItemTitle = "Check for Updates…"  // #60: with the version; "Update available (0.3.1)" when there is one
     public static let settingsTitle = "Settings…"  // the window's Settings: the record switches, the calendar and the rest
@@ -29,7 +31,7 @@ public enum MenuText {
     ]
 
     /// The menu under the status line and the live lines, by first title (nil: a separator).
-    public static let layout: [String?] = [startTitle, keepTitle, nil, openTitle, settingsTitle, reportTitle, nil, updateItemTitle, quitTitle]
+    public static let layout: [String?] = [startTitle, keepTitle, keepMicTitle, nil, openTitle, settingsTitle, reportTitle, nil, updateItemTitle, quitTitle]
 
     static let sources = ["process-tap": "Process Tap", "scstream": "ScreenCaptureKit"]
 
@@ -136,6 +138,9 @@ public enum MenuText {
         if shown != startTitle { return recording ? .stop : nil }  // one of the stop titles
         return recording ? nil : .start
     }
+
+    /// "Keep microphone" is shown only while the mic isn't kept because the user is muted in the call.
+    public static func keepMicVisible(_ status: JSONValue) -> Bool { mutedIn(status) != nil }
 
     /// "Keep recording" is shown only while the daemon has an open stop question.
     public static func keepVisible(_ status: JSONValue) -> Bool { status["stop_question"]?.truthy ?? false }

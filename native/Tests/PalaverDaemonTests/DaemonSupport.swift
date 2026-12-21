@@ -53,6 +53,15 @@ final class FakeSession: RecordingSessionLike {
     var hints: [(kind: String, track: String)] = []
     var mutedIn: String?
     var muteUnfollowed: String?
+    var mutedVoice: (seconds: Double, at: Double?) = (0, nil)
+    var keptMic = false
+
+    func keepMic() -> Bool {
+        guard mutedIn != nil else { return false }
+        keptMic = true
+        mutedIn = nil
+        return true
+    }
 
     init(folder: URL, duration: Double) {
         self.folder = folder

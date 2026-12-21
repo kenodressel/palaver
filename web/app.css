@@ -376,6 +376,9 @@ h1 {
   font-size: 13px; font-weight: 600; }
 .muted-pill::before { content: ""; flex: none; width: 15px; height: 15px; background: currentColor;
   -webkit-mask: var(--mic-slash) center / contain no-repeat; mask: var(--mic-slash) center / contain no-repeat; }
+.muted-keep { margin: 0 -8px 0 4px; padding: 2px 8px; border: 0; border-radius: 999px; background: transparent;
+  color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.muted-keep:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 .live-now > .muted-pill { margin: 12px 0 0; }
 .record-card .record-text .muted-pill { margin: 0; }
 .unfollowed-hint { max-width: 60ch; }

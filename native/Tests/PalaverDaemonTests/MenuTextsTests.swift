@@ -99,7 +99,7 @@ private typealias Levels = [(label: String, db: Double?, silentFor: Double)]
 
     @Test func menuLayoutStartsStopsAndLeavesSettingsToTheWindow() {
         let layout = MenuText.layout
-        #expect(layout == [MenuText.startTitle, "Keep recording", nil, "Open Meetings", "Settings…", "Report a Problem…", nil,
+        #expect(layout == [MenuText.startTitle, "Keep recording", "Keep microphone", nil, "Open Meetings", "Settings…", "Report a Problem…", nil,
                            "Check for Updates…", "Quit Palaver"])
         for gone in ["Open latest transcript in Notion", "Open latest recording folder", "Open log",
                      "Record Teams calls and Slack huddles automatically", "Record Teams calls automatically",

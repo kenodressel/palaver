@@ -265,6 +265,7 @@ final class PalaverApp: NSObject, NSApplicationDelegate {
         a.startManual = { [weak self] in _ = daemon.startManual(); self?.refresh() }
         a.stopManual = { [weak self] in daemon.stopManual(); self?.refresh() }
         a.keepRecording = { [weak self] in _ = daemon.answerStopQuestion("keep"); self?.refresh() }
+        a.keepMic = { [weak self] in _ = daemon.answerStopQuestion("keep_mic"); self?.refresh() }
         a.updateClicked = { [weak self] in self?.extras.updates.menuClicked(); self?.refresh() }
         a.reportProblem = { [weak self] in
             self?.usage.record("action", [("id", "menubar.reportProblem")])

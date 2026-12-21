@@ -13,6 +13,7 @@ struct MenuActions {
     var startManual: () -> Void = {}
     var stopManual: () -> Void = {}
     var keepRecording: () -> Void = {}
+    var keepMic: () -> Void = {}
     /// "Check for Updates…" / "Update available (…)": installs the update there is, else checks now.
     var updateClicked: () -> Void = {}
     var reportProblem: () -> Void = {}
@@ -42,6 +43,7 @@ final class MenuBar: NSObject {
     private let liveItems: [NSMenuItem]
     private let manualItem = NSMenuItem(title: MenuText.startTitle, action: nil, keyEquivalent: "")
     private let keepItem = NSMenuItem(title: MenuText.keepTitle, action: nil, keyEquivalent: "")
+    private let keepMicItem = NSMenuItem(title: MenuText.keepMicTitle, action: nil, keyEquivalent: "")
     private let updateItem = NSMenuItem(title: MenuText.updateItemTitle, action: nil, keyEquivalent: "")
     private var hasIcon = true
     private var plainIcon: NSImage?
@@ -117,6 +119,7 @@ final class MenuBar: NSObject {
         let byTitle: [String: NSMenuItem] = [
             MenuText.startTitle: configured(manualItem, #selector(toggleManual)),
             MenuText.keepTitle: configured(keepItem, #selector(keep)),
+            MenuText.keepMicTitle: configured(keepMicItem, #selector(keepMic)),
             MenuText.openTitle: item(MenuText.openTitle, "m", #selector(openMeetings)),  // ⌘M
             MenuText.settingsTitle: item(MenuText.settingsTitle, ",", #selector(openSettings)),  // ⌘,
             MenuText.reportTitle: item(MenuText.reportTitle, "", #selector(reportProblem)),
@@ -127,6 +130,7 @@ final class MenuBar: NSObject {
             if let title, let entry = byTitle[title] { menu.addItem(entry) } else { menu.addItem(.separator()) }
         }
         keepItem.isHidden = true
+        keepMicItem.isHidden = true
         for entry in menu.items where entry.keyEquivalent != "" { entry.keyEquivalentModifierMask = .command }
     }
 
@@ -168,6 +172,7 @@ final class MenuBar: NSObject {
     }
 
     @objc private func keep(_ sender: Any?) { actions.keepRecording() }
+    @objc private func keepMic(_ sender: Any?) { actions.keepMic() }
     @objc private func openMeetings(_ sender: Any?) { actions.openMeetings() }
     @objc private func openSettings(_ sender: Any?) { actions.openSettings() }
     @objc private func reportProblem(_ sender: Any?) { actions.reportProblem() }
@@ -188,6 +193,7 @@ final class MenuBar: NSObject {
         }
         manualItem.title = MenuText.manualTitle(s.status)
         keepItem.isHidden = !MenuText.keepVisible(s.status)
+        keepMicItem.isHidden = !MenuText.keepMicVisible(s.status)
         let update = MenuText.updateTitle(s.update)
         updateItem.title = update ?? MenuText.updateItemTitle
         updateItem.isHidden = update == nil  // from a checkout: nothing to update

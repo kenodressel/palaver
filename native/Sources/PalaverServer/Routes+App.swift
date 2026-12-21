@@ -9,10 +9,11 @@ import PalaverDomain
 
 public enum AppAPI {
     /// api._ANSWERED: what the page gets back for an answered stop question.
-    public static let ANSWERED = ["stop": "stopped", "keep": "kept"]
+    public static let ANSWERED = ["stop": "stopped", "keep": "kept", "keep_mic": "mic_kept"]
     public static let NOT_IN_THE_APP = "Recordings are started and stopped by the Palaver menu bar app."
     public static let NOT_TRANSCRIBED_HERE = "Recordings are transcribed by the Palaver menu bar app."
     public static let NO_LONGER_RUNNING = "This recording is no longer running."
+    public static let MIC_KEPT = "Palaver records your microphone already: you're not muted in the call, or it isn't recording."
     public static let NO_LONGER_ASKED = "This recording is no longer running, or nothing is asked about it any more."
     public static let TRANSCRIBED_ALREADY = "This meeting is transcribed already, or being transcribed."
     public static let NEEDS_CONFIRMATION = "uninstalling needs the user's confirmation"
@@ -31,7 +32,7 @@ public enum AppAPI {
     public static func answerRecordingQuestion(_ recording: RecordingRemote?, choice: String, meeting: String) throws -> JSONValue {
         guard let recording else { throw Refused(NOT_IN_THE_APP) }
         guard try recording.answer(choice: choice, meeting: meeting) else {
-            throw Refused(choice == "stop" ? NO_LONGER_RUNNING : NO_LONGER_ASKED)
+            throw Refused(choice == "stop" ? NO_LONGER_RUNNING : choice == "keep_mic" ? MIC_KEPT : NO_LONGER_ASKED)
         }
         return .object([(ANSWERED[choice] ?? choice, .string(meeting))])
     }
@@ -220,7 +221,7 @@ extension Router {
             if case .object = req.json, let v = req.json["meeting"], v != .null { meeting = Py.str(v) }
             return .json(try AppAPI.record(app, action: m.group(1) == "start" ? "start" : "stop", meeting: meeting))
         }
-        r.post("/api/recording/(stop|keep)") { req, m in
+        r.post("/api/recording/(stop|keep|keep_mic)") { req, m in
             let meeting = Py.str(try PyBody.required(req.json, "meeting"))
             return .json(try AppAPI.answerRecordingQuestion(app.recording, choice: m.group(1)!, meeting: meeting))
         }

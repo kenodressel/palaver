@@ -108,7 +108,7 @@ def test_while_muted_in_teams_the_recording_says_its_mic_is_not_recorded(page, a
     _recording_view(app_server, muted="teams")
     goto(page, app_server, f"#/{LIVE}")
     pill = page.locator("#main .head .muted-pill")
-    expect(pill).to_have_text("Your mic is muted in Teams: not recorded")
+    expect(pill.locator("span")).to_have_text("Your mic is muted in Teams: not recorded")
     expect(pill).to_have_attribute("role", "status")
     _recording_view(app_server, muted=None)  # unmuted: in daemon.json at once
     page.evaluate("window.palaver.poll()")
@@ -116,6 +116,16 @@ def test_while_muted_in_teams_the_recording_says_its_mic_is_not_recorded(page, a
     _recording_view(app_server, muted="teams")
     page.evaluate("window.palaver.poll()")
     expect(pill).to_be_visible()
+
+
+def test_keep_microphone_records_the_mic_though_muted_in_the_call(page, app_server):
+    _recording_view(app_server, muted="teams")
+    goto(page, app_server, f"#/{LIVE}")
+    pill = page.locator("#main .head .muted-pill")
+    pill.get_by_role("button", name="Keep microphone").click()
+    expect_toast(page, "Your microphone is recorded from now on, though you're muted in the call.")
+    assert ("keep_mic", LIVE) in app_server.recording.answers
+    expect(pill).to_have_count(0)
 
 
 def test_the_live_transcript_marks_where_the_mic_was_muted(page, app_server):
@@ -135,7 +145,8 @@ def test_todays_live_card_says_so_too(page, app_server):
     _recording_view(app_server, muted="teams")
     goto(page, app_server, "#/today")
     pill = page.locator("#main .today .live-now .muted-pill")
-    expect(pill).to_have_text("Your mic is muted in Teams: not recorded")
+    expect(pill.locator("span")).to_have_text("Your mic is muted in Teams: not recorded")
+    expect(pill.get_by_role("button", name="Keep microphone")).to_be_visible()
     _recording_view(app_server, muted=None)
     page.evaluate("window.palaver.poll()")
     expect(pill).to_have_count(0)

@@ -102,4 +102,10 @@ private func eq(_ a: [(Double, String)], _ b: [(Double, String)]) -> Bool {
         #expect(q.update(2450, othersSilent: 2450, allSilent: 2450) == .ask)
         #expect(q.update(9000, othersSilent: 9000, allSilent: 9000) == nil)  // kept: it never stops by itself
     }
+
+    @Test func theSilentCallQuestionSaysWhenTheMicIsMutedToo() {
+        let text = stopQuestionText("silent_call", minutes: 10, app: "teams", muted: true)
+        #expect(text.contains("you're muted in it, so your microphone isn't recorded either") && text.contains("Keep microphone"))
+        #expect(!stopQuestionText("silent_call", minutes: 10, app: "teams").contains("muted"))
+    }
 }

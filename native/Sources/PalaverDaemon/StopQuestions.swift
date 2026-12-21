@@ -16,6 +16,8 @@ public enum DaemonTiming {
     public static let silenceAskSeconds = 10 * 60.0
     public static let keepQuietSeconds = 30 * 60.0
     public static let silentCallStopSeconds = 30 * 60.0
+    /// Seconds of sound on the muted mic, the others quiet, before the user is told (people talking in the room).
+    public static let mutedVoiceSeconds = 45.0
     public static let doubleClickSeconds = 3.0
     public static let continueWithin = 5 * 60.0
     public static let notifyGroupSeconds = 30.0
@@ -33,15 +35,30 @@ let callNames = Lifecycle.callNames
 
 /// The question for a recording that ran on: `reason` is the call app that ended ("teams",
 /// "slack"), "silence", or "silent_call" for a call recorded automatically (`app`).
-public func stopQuestionText(_ reason: String, minutes: Int, app: String? = nil) -> String {
+/// `muted`: the user is muted in the call now, so their microphone isn't recorded either.
+public func stopQuestionText(_ reason: String, minutes: Int, app: String? = nil, muted: Bool = false) -> String {
     if reason == "silent_call" {
-        return "Nothing has been heard from the others in your \(callNames[app ?? ""] ?? "call") on this Mac "
+        let call = callNames[app ?? ""] ?? "call"
+        if muted {
+            return "Nothing has been heard from the others in your \(call) on this Mac for \(minutes) minutes, and you're "
+                + "muted in it, so your microphone isn't recorded either. In the room with them? Choose Keep microphone. "
+                + "Otherwise: stop recording?"
+        }
+        return "Nothing has been heard from the others in your \(call) on this Mac "
             + "for \(minutes) minutes. Taken on another device? Stop recording?"
     }
     if let name = callNames[reason] {
         return "You started this recording yourself, and your \(name) just ended. Stop recording?"
     }
     return "You started this recording yourself, and it has been silent for \(minutes) minutes. Stop recording?"
+}
+
+/// Told once when someone talks by the Mac while the user is muted in the call (`app`: "Teams").
+public func mutedVoiceTitle(_ app: String) -> String { "Muted in \(app): your microphone isn't recorded" }
+
+public func mutedVoiceText(_ app: String) -> String {
+    "People are talking near your Mac, but you're muted in \(app), so Palaver records your microphone as silence. "
+        + "In the room with them? Choose Keep microphone in Palaver's menu or on the meeting."
 }
 
 /// The notification's title for the same question.

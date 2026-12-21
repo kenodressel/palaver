@@ -120,6 +120,11 @@ public final class CaptureRecorder: @unchecked Sendable {
     /// While muted in the recorded call, the mic is written as silence (MicMuteGate).
     private let mute: MuteTimeline?
     private var gate: MicMuteGate?
+    /// Host time just after the latest system audio with sound (the writer thread's): the muted mic's sound
+    /// then is likely the others through the speakers, not someone by the Mac.
+    private var systemSoundUntil: Int64?
+    /// What the gate heard in the muted mic (its `voiceSeconds`, `voiceAt`), for other threads.
+    private var _mutedVoice: (seconds: Double, at: Int64?) = (0, nil)
     /// Mic stretches (host ns) silenced after they were written: a mute told late.
     private let lateLock = NSLock()
     private var _late: [Range<Int64>] = []
@@ -234,7 +239,13 @@ public final class CaptureRecorder: @unchecked Sendable {
         let micWriter = try makeWriter(micURL)
         let systemWriter: TrackWriter
         do { systemWriter = try makeWriter(systemURL) } catch { micWriter.abort(); throw error }
-        gate = mute.map(MicMuteGate.init)
+        systemSoundUntil = nil
+        stateLock.withLock { _mutedVoice = (0, nil) }
+        gate = mute.map { MicMuteGate(timeline: $0) { [unowned self] r in
+            // Sound on the system track from half a second before the stretch on: the others' voice and its echo.
+            guard let until = self.systemSoundUntil else { return false }
+            return until >= r.lowerBound - 500_000_000
+        } }
         aligner = TrackAligner(mic: micWriter, system: systemWriter,
                                onReanchor: { [unowned self] track, drift in self.onReanchor(track, drift) },
                                log: log)
@@ -444,6 +455,8 @@ public final class CaptureRecorder: @unchecked Sendable {
         if !gate.isEmpty {
             due = gate.release(now: Int64((clock() * 1e9).rounded()), all: all)
             for chunk in due { place(chunk, .mic) }
+            let voice = (gate.voiceSeconds, gate.voiceAt)
+            stateLock.withLock { _mutedVoice = voice }
         }
         silenceLate(gate)
         return !due.isEmpty
@@ -499,6 +512,9 @@ public final class CaptureRecorder: @unchecked Sendable {
         case .system:
             lastSystemArrival = now
             stateLock.withLock { _systemRate = rate }
+            if gate != nil, Self.hasSound(samples) {
+                systemSoundUntil = max(systemSoundUntil ?? 0, pts + Int64((Double(samples.count) / rate * 1e9).rounded()))
+            }
         }
         let chunk = TimedChunk(pts: pts, samples: samples, rate: rate)
         guard track == .mic, let gate else { place(chunk, track); return }
@@ -625,6 +641,22 @@ public final class CaptureRecorder: @unchecked Sendable {
     public var lateSilenced: [ClosedRange<Double>] {
         let start = finished?.start ?? aligner?.startPts ?? 0
         return lateLock.withLock { _late }.map { Double($0.lowerBound - start) / 1e9...Double($0.upperBound - start) / 1e9 }
+    }
+
+    /// Seconds the muted mic had sound while the others were quiet (someone talking by the Mac), and the host
+    /// time (seconds) of the latest.
+    public var mutedVoice: (seconds: Double, at: Double?) {
+        let v = stateLock.withLock { _mutedVoice }
+        return (v.seconds, v.at.map { Double($0) / 1e9 })
+    }
+
+    /// Louder than the line for sound (LevelTracker's -45 dBFS).
+    static func hasSound(_ samples: [Float]) -> Bool {
+        guard !samples.isEmpty else { return false }
+        var sum: Float = 0
+        for x in samples { sum += x * x }
+        let rms = (sum / Float(samples.count)).squareRoot()
+        return rms > 0 && 20 * log10(Double(rms)) >= MicMuteGate.voiceDbfs
     }
 
     /// Every stretch the mic was not kept in, in seconds from the track's start: to the stop, or to now while recording.

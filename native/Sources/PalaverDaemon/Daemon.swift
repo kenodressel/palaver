@@ -204,6 +204,8 @@ public final class Daemon {
     private var titleCheckUntil: Double?
     private var notifiedProblems: Set<Int> = []
     private var notifiedAt: Double?
+    /// The running recording's "people talk by your Mac while you're muted" was told.
+    private var notifiedMutedVoice = false
     private let pidsLock = NSLock()
     private var workerPids: [Int32] = []
 
@@ -269,6 +271,7 @@ public final class Daemon {
             watchNextCall(active: active, windowLeft: windowLeft)
         }
         watchSilentCall()
+        watchMutedVoice()
         watchAudio()
         pumpProcessing()
         session?.noteMute()
@@ -320,26 +323,41 @@ public final class Daemon {
     private func watchSilentCall() {
         guard session != nil, !manual, let folder else { silent = nil; return }
         if silent == nil { silent = SilentCall() }
-        let others = deps.othersSilence(), silentFor = deps.silence()
+        // What the muted mic heard (someone talking by the Mac) is no silence, though the mic track has none of it.
+        let voiceAgo = session?.mutedVoice.at.map { max(0, now() - $0) }
+        let others = deps.othersSilence(), silentFor = [deps.silence(), voiceAgo].compactMap { $0 }.min()
         let action = silent!.update(now(), othersSilent: others, allSilent: silentFor)
         let app = callApp
         let callName = callNames[app] ?? "call"
+        let muted = session?.mutedIn
         switch action {
         case .ask?:
             let minutes = silent!.minutes
-            info("asking whether to stop \(name(folder)): silent for \(minutes) min")
+            info("asking whether to stop \(name(folder)): silent for \(minutes) min" + (muted != nil ? ", muted in the call" : ""))
             deps.notify(stopQuestionTitle("silence", minutes: minutes),
-                        stopQuestionText("silent_call", minutes: minutes, app: callApp), name(folder))
+                        stopQuestionText("silent_call", minutes: minutes, app: callApp, muted: muted != nil), name(folder))
         case .stop?:
             info("stopping \(name(folder)): silent for \(roundedMinutes(silentFor ?? 0)) min")
             stop("silence")
             releaseHold(app)
             deps.notify("Recording stopped: nothing heard",
-                        "Your \(callName) was silent on this Mac for \(roundedMinutes(DaemonTiming.silentCallStopSeconds)) minutes. "
+                        "Your \(callName) was silent on this Mac for \(roundedMinutes(DaemonTiming.silentCallStopSeconds)) minutes"
+                        + (muted != nil ? ", and you were muted in it, so your microphone wasn't recorded. " : ". ")
                         + "Palaver records \(callName)s again once the app lets go of the microphone; other calls as always.", nil)
         case nil:
             break
         }
+    }
+
+    /// Muted in the call while someone talks by the Mac (the others quiet): the room's people, or the user, are
+    /// not recorded. Told once per recording; "Keep microphone" (menu, the meeting's page) keeps the mic on.
+    private func watchMutedVoice() {
+        guard let session, let folder, !notifiedMutedVoice, let app = session.mutedIn,
+              session.mutedVoice.seconds >= DaemonTiming.mutedVoiceSeconds else { return }
+        notifiedMutedVoice = true
+        let callName = app == "slack" ? "Slack" : "Teams"
+        info("\(name(folder)): people talk by the Mac while muted in \(callName); telling the user")
+        deps.notify(mutedVoiceTitle(callName), mutedVoiceText(callName), name(folder))
     }
 
     private func ignore(_ app: String?) -> Bool {
@@ -418,13 +436,20 @@ public final class Daemon {
         if manual { open = question?.open; minutes = question?.minutes ?? 0 } else { open = silent?.open; minutes = silent?.minutes ?? 0 }
         guard let open, let folder else { return .null }
         return .object([("meeting", .string(name(folder))), ("reason", .string(open)), ("minutes", .int(minutes)),
-                        ("message", .string(stopQuestionText(open, minutes: minutes, app: callApp)))])
+                        ("message", .string(stopQuestionText(open, minutes: minutes, app: callApp, muted: session?.mutedIn != nil)))])
     }
 
     /// "stop" or "keep", for the recording `meeting` (nil: the one running). False when that
     /// recording no longer runs, or no question is open.
     @discardableResult
     public func answerStopQuestion(_ choice: String, meeting: String? = nil) -> Bool {
+        if choice == "keep_mic" {
+            guard let session, let folder, meeting == nil || meeting == name(folder) else { return false }
+            guard session.keepMic() else { return false }
+            info("keeping the microphone of \(name(folder)) though muted in the call, as asked")
+            writeState()
+            return true
+        }
         guard choice == "stop" || choice == "keep", let folder else { return false }
         if !manual && silent?.open == nil { return false }  // an automatic recording is asked about only when silent (#7)
         if let meeting, meeting != name(folder) { return false }
@@ -778,6 +803,7 @@ public final class Daemon {
         triggerName = trig
         notifiedProblems = []
         notifiedAt = nil
+        notifiedMutedVoice = false
         since = deps.wall()
         if manual { info("recording started by you; recording to \(folder)") }
         else { info("\(callApp.prefix(1).uppercased() + callApp.dropFirst()) call detected; recording to \(folder)") }

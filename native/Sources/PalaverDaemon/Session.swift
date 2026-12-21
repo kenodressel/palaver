@@ -45,10 +45,16 @@ public protocol RecordingSessionLike: AnyObject {
     var muteUnfollowed: String? { get }
     /// Writes where the mic was not kept so far (`mic_muted.json`), so the meeting shows it while recorded; each tick.
     func noteMute()
+    /// Seconds the muted mic had sound while the others were quiet, and the uptime (seconds) of the latest.
+    var mutedVoice: (seconds: Double, at: Double?) { get }
+    /// Keeps the mic from now on though muted in the call (the user chose it); false when it isn't muted.
+    func keepMic() -> Bool
 }
 
 public extension RecordingSessionLike {
     func noteMute() {}
+    var mutedVoice: (seconds: Double, at: Double?) { (0, nil) }
+    func keepMic() -> Bool { false }
     var mutedIn: String? { nil }
     var muteUnfollowed: String? { nil }
     var missing: [String] { [] }
@@ -78,10 +84,14 @@ public protocol SessionCapture: AnyObject {
     var mutedIn: String? { get }
     var muteUnfollowed: String? { get }
     func noteMute()
+    var mutedVoice: (seconds: Double, at: Double?) { get }
+    func keepMic() -> Bool
 }
 
 public extension SessionCapture {
     func noteMute() {}
+    var mutedVoice: (seconds: Double, at: Double?) { (0, nil) }
+    func keepMic() -> Bool { false }
     var mutedIn: String? { nil }
     var muteUnfollowed: String? { nil }
 }
@@ -203,6 +213,13 @@ public final class LiveCapture: SessionCapture {
         guard gatesMic else { return nil }
         return mute.flatMap { $0.timeline.mutedNow ? $0.timeline.app.rawValue : nil }
     }
+    public var mutedVoice: (seconds: Double, at: Double?) { gatesMic ? recorder.mutedVoice : (0, nil) }
+
+    public func keepMic() -> Bool {
+        guard gatesMic, let mute else { return false }
+        return mute.timeline.keep(at: hostNanos())
+    }
+
     public var muteUnfollowed: String? {
         guard gatesMic else { return nil }
         return mute.flatMap { $0.source.unfollowed ? $0.timeline.app.rawValue : nil }
@@ -286,6 +303,8 @@ public final class RecordingSession: RecordingSessionLike {
     public var mutedIn: String? { recording ? capture?.mutedIn : nil }
     public var muteUnfollowed: String? { recording ? capture?.muteUnfollowed : nil }
     public func noteMute() { if recording { capture?.noteMute() } }
+    public var mutedVoice: (seconds: Double, at: Double?) { recording ? capture?.mutedVoice ?? (0, nil) : (0, nil) }
+    public func keepMic() -> Bool { recording ? capture?.keepMic() ?? false : false }
 
     public func start() throws -> URL {
         let folder = try RecordingFolders.new(in: outputDir, at: wall(), timeZone: timeZone)

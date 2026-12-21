@@ -9,9 +9,22 @@ import PalaverCore
 final class MicMuteGate {
     let timeline: MuteTimeline
     private var held: [TimedChunk] = []
+    /// Whether the others (the system track) had sound in a stretch of host time: then what the mic hears is
+    /// likely them, through the speakers.
+    private let othersSounding: (Range<Int64>) -> Bool
 
-    init(timeline: MuteTimeline) {
+    /// Louder than this, the muted mic heard speech (LevelTracker's line for sound).
+    static let voiceDbfs = -45.0
+
+    /// Seconds of the silenced mic that had sound while the others were quiet: someone talking by the Mac
+    /// (people in the room, or the user) while muted in the call. A hint that the mic should be kept.
+    private(set) var voiceSeconds = 0.0
+    /// Host time of the latest such sound.
+    private(set) var voiceAt: Int64?
+
+    init(timeline: MuteTimeline, othersSounding: @escaping (Range<Int64>) -> Bool = { _ in false }) {
         self.timeline = timeline
+        self.othersSounding = othersSounding
     }
 
     var isEmpty: Bool { held.isEmpty }
@@ -59,9 +72,21 @@ final class MicMuteGate {
         out.samples.withUnsafeMutableBufferPointer { s in
             for r in ranges {
                 let (a, b) = (index(r.lowerBound), index(r.upperBound))
-                if a < b { s[a..<b].update(repeating: 0) }
+                guard a < b else { continue }
+                noteVoice(UnsafeBufferPointer(UnsafeMutableBufferPointer(rebasing: s[a..<b])), r)
+                s[a..<b].update(repeating: 0)
             }
         }
         return out
+    }
+
+    /// Counts the muted samples as voice when they are loud and the others were quiet then.
+    private func noteVoice(_ samples: UnsafeBufferPointer<Float>, _ r: Range<Int64>) {
+        var sum: Float = 0
+        for x in samples { sum += x * x }
+        let rms = (sum / Float(samples.count)).squareRoot()
+        guard rms > 0, 20 * log10(Double(rms)) >= Self.voiceDbfs, !othersSounding(r) else { return }
+        voiceSeconds += Double(r.upperBound - r.lowerBound) / 1e9
+        voiceAt = max(voiceAt ?? r.upperBound, r.upperBound)
     }
 }

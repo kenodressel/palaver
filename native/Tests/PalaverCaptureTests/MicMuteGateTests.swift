@@ -240,4 +240,22 @@ private func ones(_ n: Int) -> [Float] { [Float](repeating: 0.5, count: n) }
         #expect(try readWav(dir.appendingPathComponent("mic_raw.wav.part")).samples.count == 320)
         try rec.stop()
     }
+
+    @Test func soundOnTheMutedMicIsVoiceOnlyWhileTheOthersAreQuiet() {
+        let t = timeline()
+        t.set(true, at: ns(100))
+        var othersLoud = false
+        let gate = MicMuteGate(timeline: t) { _ in othersLoud }
+        let loud = TimedChunk(pts: ns(101), samples: ones(4_800), rate: 48_000)  // 100 ms at -6 dBFS
+        _ = gate.silence(loud)
+        #expect(abs(gate.voiceSeconds - 0.1) < 1e-6 && gate.voiceAt == ns(101.1))
+        _ = gate.silence(TimedChunk(pts: ns(102), samples: [Float](repeating: 0.001, count: 4_800), rate: 48_000))  // -60 dBFS
+        othersLoud = true  // the others through the speakers
+        _ = gate.silence(TimedChunk(pts: ns(103), samples: ones(4_800), rate: 48_000))
+        #expect(abs(gate.voiceSeconds - 0.1) < 1e-6 && gate.voiceAt == ns(101.1))
+        t.set(false, at: ns(104))
+        othersLoud = false
+        _ = gate.silence(TimedChunk(pts: ns(105), samples: ones(4_800), rate: 48_000))  // not muted: kept, no voice to tell
+        #expect(abs(gate.voiceSeconds - 0.1) < 1e-6)
+    }
 }

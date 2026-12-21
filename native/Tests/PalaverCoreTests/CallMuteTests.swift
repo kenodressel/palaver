@@ -151,6 +151,21 @@ private func append(_ url: URL, _ text: String) {
                                "muted in Teams 10:01:10 to the end: microphone not kept"])
         #expect(t.muted(at: s(1090)))
     }
+
+    @Test func keepingTheMicEndsTheMuteAndWhatTheCallSaysAfter() {
+        let c = Clocks(), lines = Lines()
+        let t = timeline(c, lines)
+        #expect(!t.keep(at: s(1001)))  // nothing muted: nothing to keep
+        t.set(true, at: s(1002))
+        c.at(10)
+        #expect(t.keep(at: s(1010)) && t.keptByUser)
+        t.set(false, at: s(1012))
+        t.set(true, at: s(1015))  // the call still says muted: no longer counts
+        #expect(t.mutedRanges(from: s(1000), to: s(1020)) == [s(1002)..<s(1010)] && !t.mutedNow)
+        #expect(!t.keep(at: s(1016)))
+        t.close()
+        #expect(lines.list == ["muted in Teams 10:00:02–10:00:10: microphone not kept; kept from 10:00:10 on, as you chose, though muted in Teams"])
+    }
 }
 
 @Suite struct TeamsMuteWatcherTests {

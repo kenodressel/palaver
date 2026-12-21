@@ -405,6 +405,33 @@ extension DaemonTicks {
             h.daemon.shutdown()
         }
 
+        @Test func talkingByTheMacWhileMutedIsToldOnceAndTheMicCanBeKept() async throws {
+            let h = try Harness(tempDir(), activity: teams { $0 >= 10 })
+            var made: FakeSession?
+            h.newSession = { [unowned h] trigger in
+                h.newSession = nil
+                made = h.makeSession(trigger)
+                return made!
+            }
+            await h.run { $0 > 30 }
+            func told() -> [String] { h.notifications.filter { $0.title == mutedVoiceTitle("Teams") }.map(\.message) }
+            made?.mutedIn = "teams"
+            made?.mutedVoice = (20, 25)  // a little: no news yet
+            await h.run { $0 > 40 }
+            #expect(told().isEmpty)
+            made?.mutedVoice = (50, 45)
+            await h.run { $0 > 50 }
+            #expect(told() == [mutedVoiceText("Teams")])
+            made?.mutedVoice = (90, 55)
+            await h.run { $0 > 60 }
+            #expect(told().count == 1)  // once per recording
+            #expect(!h.daemon.answerStopQuestion("keep_mic", meeting: "another-meeting"))
+            #expect(h.daemon.answerStopQuestion("keep_mic"))
+            #expect(made?.keptMic == true && h.status()["muted"] == .null)
+            #expect(!h.daemon.answerStopQuestion("keep_mic"))  // not muted any more
+            h.daemon.shutdown()
+        }
+
         @Test func anAudioProblemShowsInTheStatusAndNotifiesOnce() async throws {
             let h = try Harness(tempDir(), activity: teams { $0 >= 10 })
             h.newSession = { [unowned h] trigger in

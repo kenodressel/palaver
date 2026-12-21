@@ -231,6 +231,12 @@ class FakeRecording:
 
     def answer(self, choice: str, meeting: str) -> bool:
         self.answers.append((choice, meeting))
+        if choice == "keep_mic":  # as the daemon: only while the mic isn't kept
+            view = self.recording() if callable(getattr(self, "recording", None)) else None
+            if not view or not view.get("muted") or view.get("meeting") != meeting:
+                return False
+            view["muted"] = None
+            return True
         if not self.running or self.asked is None or self.asked["meeting"] != meeting:
             return False
         self.asked = None

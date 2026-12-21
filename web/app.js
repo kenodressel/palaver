@@ -807,7 +807,7 @@ function renderMeeting() {
       renderTitle(m),
       dateLine(m, start, color),
       live && recordingLine(m, state.recording) ? h("div", { class: "recorded" }, recordingLine(m, state.recording)) : null,
-      mutedPill(mutedIn(m, state.recording)),
+      mutedPill(mutedIn(m, state.recording), m.id),
       unfollowedHint(muteUnfollowed(m, state.recording)),
       importedVoices(m),
       sharedLine(m),
@@ -1315,7 +1315,7 @@ function recordCard(where) {
     const text = [
       h("span", { class: "pill live-badge" }, "Recording"),
       h("span", { class: "meta" }, start ? `since ${timeFmt.format(start)}` : ""),
-      where === "today" ? mutedPill(mutedIn(rec, state.recording)) : null];
+      where === "today" ? mutedPill(mutedIn(rec, state.recording), rec.id) : null];
     // Atop the list the card itself is the way to the call: a click opens its live transcript (Today has its Open).
     return h("section", { class: `${cls} recording`, "aria-label": "Recording" },
       where === "today" ? h("div", { class: "record-text" }, ...text)
@@ -3032,8 +3032,25 @@ function renderStopQuestion(m) {
 }
 
 // While the user is muted in the recorded call, their mic is not kept: said where the recording shows.
-function mutedPill(app) {
-  return app ? h("div", { class: "muted-pill", role: "status" }, mutedText(app)) : null;
+// Muted in the call: the mic is written as silence. "Keep microphone" records it on anyway (in the room
+// with the others, muted in the call so it doesn't echo).
+function mutedPill(app, id) {
+  if (!app) return null;
+  return h("div", { class: "muted-pill", role: "status" }, h("span", {}, mutedText(app)),
+    id ? h("button", { type: "button", class: "muted-keep", onclick: (e) => keepMic(id, e.currentTarget) },
+      "Keep microphone") : null);
+}
+
+async function keepMic(id, button) {
+  try {
+    await working(button, api("/api/recording/keep_mic", { meeting: id }));
+  } catch (err) {
+    errorToast(`Microphone not kept: ${err.message}`);
+    loadQuestion();
+    return;
+  }
+  toast("Your microphone is recorded from now on, though you're muted in the call.");
+  await loadQuestion();
 }
 
 // A Teams recording whose mute Palaver can't see (no Accessibility, no readable log): its mic is recorded.
@@ -8037,7 +8054,7 @@ function liveNowCard(first = false) {
         m.finishing ? h("span", { class: "meta" }, "Stopped, finishing…")
           : h("button", { type: "button", class: "tbtn", onclick: (e) => stopRecording(m.id, e.currentTarget) },
             h("span", { class: "stop-mark", "aria-hidden": "true" }), "Stop"))),
-    mutedPill(mutedIn(m, state.recording)),
+    mutedPill(mutedIn(m, state.recording), m.id),
     h("h2", {}, titleOf(m)),
     h("p", { class: "meta live-now-when" }, [start ? `since ${timeFmt.format(start)}` : null,
       m.live?.until ? `transcribed up to ${clock(m.live.until)}` : null].filter(Boolean).join(" · ")),
